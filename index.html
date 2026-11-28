@@ -2559,12 +2559,18 @@ studentPages.settings.append(settingsCard);
             }
           }
         } catch (updateCheckError) {
-          updateStatusNode.textContent = 'تعذر التحقق الآن. تأكد من رفع ملف release.json بجانب index.html في المستودع ثم أعد المحاولة.';
+          updateStatusNode.textContent = 'تعذر الاتصال بسجل الإصدارات المركزي. تحقق من الاتصال بالإنترنت ثم أعد المحاولة.';
           console.warn('Study Smart AI update check failed:', updateCheckError);
         } finally {
           updateButton.disabled = false;
         }
       });
+
+      // Automatically check the central release manifest when this settings card is ready.
+      // This reports availability only; it never downloads or installs an update.
+      window.setTimeout(() => {
+        if (!updateButton.disabled) updateButton.click();
+      }, 1500);
     }
 
     (window.STUDY_SMART_CHANGELOG || []).forEach(entry => {
