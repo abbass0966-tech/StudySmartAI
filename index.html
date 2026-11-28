@@ -2450,6 +2450,10 @@ studentPages.settings.append(settingsCard);
     <p class="small">الإصدار الحالي: <strong id="releaseCurrentVersion">—</strong></p>
     <p class="small">تاريخ الإصدار: <span id="releaseCurrentDate">—</span></p>
     <p class="small" id="releaseCompatibilityStatus">حالة توافق البيانات: جارٍ الفحص…</p>
+    <div class="release-update-box" style="margin:12px 0;padding:12px;border:1px solid #d9e8fa;border-radius:12px;background:#f5f9ff;">
+      <p class="small" id="releaseUpdateStatus" aria-live="polite">يمكنك التحقق من توفر إصدار أحدث.</p>
+      <button type="button" class="secondary" id="checkReleaseUpdate">🔄 التحقق من وجود تحديث</button>
+    </div>
     <hr>
     <h3>سجل التحديثات</h3>
     <div id="releaseChangelogList"></div>
@@ -2465,6 +2469,8 @@ studentPages.settings.append(settingsCard);
     const dateNode = releaseCard.querySelector('#releaseCurrentDate');
     const compatibilityNode = releaseCard.querySelector('#releaseCompatibilityStatus');
     const changelogNode = releaseCard.querySelector('#releaseChangelogList');
+    const updateStatusNode = releaseCard.querySelector('#releaseUpdateStatus');
+    const updateButton = releaseCard.querySelector('#checkReleaseUpdate');
 
     if (currentRelease && versionNode) versionNode.textContent = currentRelease.version;
     if (currentRelease && dateNode) dateNode.textContent = currentRelease.releasedAt;
@@ -2474,6 +2480,35 @@ studentPages.settings.append(settingsCard);
         : compatibility.supported
           ? 'حالة توافق البيانات: متوافق.'
           : 'حالة توافق البيانات: يحتاج إلى مراجعة قبل أي تغيير في بنية البيانات.';
+    }
+
+    if (updateButton && updateStatusNode) {
+      updateButton.addEventListener('click', async () => {
+        updateButton.disabled = true;
+        updateStatusNode.textContent = 'جارٍ التحقق من الإصدار المنشور…';
+        try {
+          const manifestUrl = new URL('/release.json', window.location.origin);
+          manifestUrl.searchParams.set('check', String(Date.now()));
+          const response = await fetch(manifestUrl.toString(), { cache: 'no-store' });
+          if (!response.ok) throw new Error('release_manifest_unavailable');
+          const remoteRelease = await response.json();
+          if (!remoteRelease || typeof remoteRelease.latestVersion !== 'string' || !remoteRelease.latestVersion.trim()) {
+            throw new Error('invalid_release_manifest');
+          }
+          const localVersion = currentRelease ? currentRelease.version : '';
+          if (remoteRelease.latestVersion === localVersion) {
+            updateStatusNode.textContent = 'أنت تستخدم أحدث إصدار متاح (' + localVersion + ').';
+          } else {
+            updateStatusNode.textContent = 'يتوفر إصدار أحدث: ' + remoteRelease.latestVersion + '. افتح رابط التطبيق بعد تحديث ملفات الإصدار من GitHub.';
+            if (remoteRelease.releaseNotes) updateStatusNode.textContent += ' ' + remoteRelease.releaseNotes;
+          }
+        } catch (updateCheckError) {
+          updateStatusNode.textContent = 'تعذر التحقق الآن. تأكد من رفع ملف release.json بجانب index.html في المستودع ثم أعد المحاولة.';
+          console.warn('Study Smart AI update check failed:', updateCheckError);
+        } finally {
+          updateButton.disabled = false;
+        }
+      });
     }
 
     (window.STUDY_SMART_CHANGELOG || []).forEach(entry => {
