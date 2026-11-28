@@ -501,6 +501,11 @@ body:has(#studentAppShell:not([hidden])) > header {
 
 
 .clinical-history-panel{margin-top:22px;padding:16px;border:1px solid #dbe7f5;border-radius:14px;background:#f8fbff}.clinical-history-panel h4{margin:0 0 12px}.clinical-history-list{display:grid;gap:9px}.clinical-history-item{display:grid;gap:4px;padding:10px;background:#fff;border:1px solid #e4edf8;border-radius:10px}.clinical-history-item span{font-size:12px;color:#52647a;line-height:1.7}
+
+.release-center-card{border:1px solid #d9e8fa;background:linear-gradient(180deg,#fff,#f8fbff)}
+.release-center-card h3{color:#1558ad;margin:4px 0 9px}
+.release-history-item{padding:9px 0;border-bottom:1px solid #e7edf5}
+.release-history-item:last-child{border-bottom:0}
 </style></head><body>
 <header><h1>Study Smart AI</h1><p>مساعدك الدراسي الذكي — ارفع محاضرتك، افهمها، واختبر نفسك</p></header>
 <main>
@@ -2436,6 +2441,64 @@ studentPages.settings.append(settingsCard);
     settings.scrollIntoView({behavior:'smooth',block:'start'});
   });
   studentPages.settings.append(settingsInfo);
+
+  // Release center: readable version history; informational only.
+  const releaseCard = document.createElement('section');
+  releaseCard.className = 'settings-card release-center-card';
+  releaseCard.innerHTML = `
+    <h3>📦 معلومات التطبيق والتحديثات</h3>
+    <p class="small">الإصدار الحالي: <strong id="releaseCurrentVersion">—</strong></p>
+    <p class="small">تاريخ الإصدار: <span id="releaseCurrentDate">—</span></p>
+    <p class="small" id="releaseCompatibilityStatus">حالة توافق البيانات: جارٍ الفحص…</p>
+    <hr>
+    <h3>سجل التحديثات</h3>
+    <div id="releaseChangelogList"></div>
+    <hr>
+    <p class="small">تُحفظ المحاضرات والحسابات والنتائج بصورة مستقلة عن ملفات واجهة التطبيق. عند الحاجة للرجوع لإصدار سابق، يتم ذلك من سجل عمليات النشر في Cloudflare Pages؛ ولا ينفّذ هذا القسم أي حذف أو استعادة أو تعديل لبياناتك.</p>
+  `;
+  studentPages.settings.append(releaseCard);
+
+  try {
+    const currentRelease = window.STUDY_SMART_RELEASE;
+    const compatibility = window.STUDY_SMART_COMPATIBILITY;
+    const versionNode = releaseCard.querySelector('#releaseCurrentVersion');
+    const dateNode = releaseCard.querySelector('#releaseCurrentDate');
+    const compatibilityNode = releaseCard.querySelector('#releaseCompatibilityStatus');
+    const changelogNode = releaseCard.querySelector('#releaseChangelogList');
+
+    if (currentRelease && versionNode) versionNode.textContent = currentRelease.version;
+    if (currentRelease && dateNode) dateNode.textContent = currentRelease.releasedAt;
+    if (compatibilityNode) {
+      compatibilityNode.textContent = !compatibility || compatibility.supported === null
+        ? 'حالة توافق البيانات: تعذر الفحص في هذا المتصفح.'
+        : compatibility.supported
+          ? 'حالة توافق البيانات: متوافق.'
+          : 'حالة توافق البيانات: يحتاج إلى مراجعة قبل أي تغيير في بنية البيانات.';
+    }
+
+    (window.STUDY_SMART_CHANGELOG || []).forEach(entry => {
+      const item = document.createElement('div');
+      item.className = 'release-history-item';
+      const heading = document.createElement('p');
+      heading.className = 'small';
+      const strong = document.createElement('strong');
+      strong.textContent = entry.version + ' — ' + entry.date;
+      heading.append(strong);
+      const list = document.createElement('ul');
+      list.style.cssText = 'margin:6px 20px 12px 0;padding:0 12px;';
+      (entry.changes || []).forEach(change => {
+        const li = document.createElement('li');
+        li.className = 'small';
+        li.textContent = change;
+        list.append(li);
+      });
+      item.append(heading, list);
+      changelogNode.append(item);
+    });
+  } catch (releaseUiError) {
+    console.warn('Could not render release information:', releaseUiError);
+  }
+
   const moreMenu = document.createElement('div');
 moreMenu.className = 'dashboard-shortcuts';
 
