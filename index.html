@@ -488,6 +488,8 @@ body:has(#studentAppShell:not([hidden])) > header {
 .clinical-option input{margin-top:6px}
 .clinical-option:has(input:checked){border-color:#1769d2;background:#eef5ff}
 .clinical-option.correct{background:#eaf8ef!important;border-color:#31a354!important}
+.clinical-ai-panel{border:1px solid #cfe0f5;background:#f7fbff;border-radius:14px;padding:12px;margin:12px 0}.clinical-ai-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}.clinical-ai-panel label{display:block;font-size:12px;color:#52657e;margin:6px 0}.clinical-ai-panel select{width:100%}.clinical-ai-panel button{width:100%;margin-top:10px}.clinical-ai-status{font-size:12px;line-height:1.7;margin-top:8px;color:#52657e}.clinical-ai-status.error{color:#b42318}.clinical-ai-status.ok{color:#16713b}
+@media(max-width:420px){.clinical-ai-grid{grid-template-columns:1fr}}
 .clinical-option.wrong{background:#fff0f0!important;border-color:#d92d20!important}
 .clinical-feedback{padding:12px;border-radius:11px;margin:10px 0;line-height:1.8;background:#f1f5f9}
 .clinical-feedback.good{background:#eaf8ef;color:#176b35}
@@ -2419,7 +2421,17 @@ studentPages.more.append(moreMenu);
       <p>حالات تعليمية افتراضية لاختبار التفكير السريري واتخاذ الأولويات.</p></div>
     </div>
     <div class="clinical-notice">جميع الحالات افتراضية ولأغراض التعليم فقط، ولا تمثل بديلاً عن التقييم السريري أو بروتوكولات المنشأة الصحية.</div>
-    <label class="field" for="clinicalCaseSelect">اختر الحالة التدريبية</label>
+    <div class="clinical-ai-panel">
+      <h4>✨ محاكي الحالات السريرية بالذكاء الاصطناعي</h4>
+      <p class="small">أنشئ حالة جديدة في كل مرة، وتدرّب على التقييم والفحوصات والتشخيص وخطة التدبير.</p>
+      <div class="clinical-ai-grid">
+        <div><label for="clinicalSpecialty">التخصص</label><select id="clinicalSpecialty"><option>باطنة</option><option>طوارئ</option><option>عناية مكثفة</option><option>جراحة</option><option>أطفال</option><option>نساء وتوليد</option><option>تمريض</option><option>صيدلة سريرية</option></select></div>
+        <div><label for="clinicalLevel">مستوى الصعوبة</label><select id="clinicalLevel"><option>مبتدئ</option><option selected>متوسط</option><option>متقدم</option></select></div>
+      </div>
+      <button type="button" id="clinicalGenerateBtn">إنشاء حالة جديدة بالذكاء الاصطناعي</button>
+      <div id="clinicalAIStatus" class="clinical-ai-status" aria-live="polite"></div>
+    </div>
+    <label class="field" for="clinicalCaseSelect">أو اختر حالة تدريبية جاهزة</label>
     <select id="clinicalCaseSelect">
       <option value="">اختر حالة للبدء</option>
       ${clinicalCaseBank.map(item => `<option value="${item.id}">${item.title} — ${item.specialty}</option>`).join('')}
@@ -2458,7 +2470,9 @@ function setupClinicalCases(){
   const restart = document.getElementById('clinicalRestartBtn');
   const check = document.getElementById('clinicalCheckBtn');
   const next = document.getElementById('clinicalNextBtn');
+  const generate = document.getElementById('clinicalGenerateBtn');
   if(!select || !start || !restart || !check || !next) return;
+  if(generate) generate.addEventListener('click', generateAIClinicalCase);
   select.addEventListener('change', () => {
     activeClinicalCase = null;
     document.getElementById('clinicalCaseBody').innerHTML = '<p class="small">اضغط «ابدأ الحالة» لعرض السيناريو والأسئلة.</p>';
@@ -2471,6 +2485,60 @@ function setupClinicalCases(){
   restart.addEventListener('click', startClinicalCase);
   check.addEventListener('click', checkClinicalAnswer);
   next.addEventListener('click', nextClinicalQuestion);
+}
+
+
+async function generateAIClinicalCase(){
+  const button = document.getElementById('clinicalGenerateBtn');
+  const status = document.getElementById('clinicalAIStatus');
+  const specialty = document.getElementById('clinicalSpecialty')?.value || 'باطنة';
+  const level = document.getElementById('clinicalLevel')?.value || 'متوسط';
+  if(!studentToken || !currentStudent){ if(status) status.textContent='يرجى تسجيل الدخول أولاً.'; return; }
+  const prompt = `أنشئ حالة سريرية تعليمية افتراضية جديدة باللغة العربية، للتخصص: ${specialty}، مستوى الصعوبة: ${level}. أخرج JSON صالحاً فقط دون Markdown أو مقدمة، بالشكل التالي بالضبط: {"title":"عنوان قصير","specialty":"التخصص","level":"المستوى","scenario":"عرض سريري واقعي يتضمن العمر والأعراض والعلامات الحيوية والتاريخ المهم دون بيانات شخصية","questions":[{"q":"سؤال المرحلة الأولى: ما الأولوية/التقييم؟","options":["أ","ب","ج","د"],"answer":0,"why":"شرح علمي مختصر"},{"q":"سؤال المرحلة الثانية: ما الفحص أو الإجراء التالي؟","options":["أ","ب","ج","د"],"answer":1,"why":"شرح علمي مختصر"},{"q":"سؤال المرحلة الثالثة: ما التشخيص أو التفسير الأرجح؟","options":["أ","ب","ج","د"],"answer":2,"why":"شرح علمي مختصر"},{"q":"سؤال المرحلة الرابعة: ما خطة التدبير/الأولوية الآمنة؟","options":["أ","ب","ج","د"],"answer":0,"why":"شرح علمي مختصر"}]}. اجعل الأسئلة متدرجة وتختبر التفكير السريري لا الحفظ. استخدم مبادئ السلامة وABC عند اللزوم. لا تعطِ جرعات دوائية محددة ولا تجعل الخطة بديلاً عن بروتوكول المنشأة أو قرار الطبيب. يجب أن يكون answer رقماً من 0 إلى 3 وأن تحتوي كل مرحلة على أربعة خيارات واضحة. لا تكرر الحالات الثلاث الثابتة (انخفاض السكر، الربو الحاد، السكتة الدماغية).`;
+  button.disabled = true;
+  if(status){status.className='clinical-ai-status';status.textContent='جاري إنشاء الحالة وتحضير مراحل المحاكاة...';}
+  try{
+    const response = await cloudRequest('medical_assistant', {
+      text: prompt,
+      track: selectedTrack,
+      language: 'Arabic',
+      lecture_title: '',
+      lecture_content: '',
+      image: null,
+      conversation: []
+    });
+    let raw = response.answer || response.response || response.text || response.message || response.result;
+    if(raw && typeof raw === 'object') raw = JSON.stringify(raw);
+    if(typeof raw !== 'string' || !raw.trim()) throw new Error('لم يصل محتوى الحالة من المساعد.');
+    let cleaned = raw.trim().replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,'').trim();
+    let data;
+    try{data=JSON.parse(cleaned);}catch(parseError){
+      const first=cleaned.indexOf('{'), last=cleaned.lastIndexOf('}');
+      if(first<0 || last<=first) throw new Error('رد الذكاء الاصطناعي ليس بصيغة JSON المطلوبة.');
+      data=JSON.parse(cleaned.slice(first,last+1));
+    }
+    if(!data || !data.title || !data.scenario || !Array.isArray(data.questions) || data.questions.length<3) throw new Error('الحالة المُنشأة غير مكتملة. حاول مرة أخرى.');
+    const questions=data.questions.slice(0,4).map((q,i)=>({q:String(q.q||''),options:Array.isArray(q.options)?q.options.map(String):[],answer:Number(q.answer),why:String(q.why||'راجع البروتوكول السريري المعتمد والمراجع العلمية.')}));
+    if(questions.some(q=>!q.q || q.options.length<2 || !Number.isInteger(q.answer) || q.answer<0 || q.answer>=q.options.length)) throw new Error('بعض أسئلة الحالة غير مكتملة. أعد إنشاء الحالة.');
+    activeClinicalCase={id:'ai-'+Date.now(),title:String(data.title),specialty:String(data.specialty||specialty),level:String(data.level||level),scenario:String(data.scenario),questions};
+    clinicalQuestionIndex=0;clinicalScore=0;clinicalAnswered=false;
+    const body=document.getElementById('clinicalCaseBody');body.innerHTML='';
+    const meta=document.createElement('div');meta.className='clinical-case-meta';
+    [activeClinicalCase.specialty,'المستوى: '+activeClinicalCase.level,questions.length+' مراحل','حالة مولّدة بالذكاء الاصطناعي'].forEach(value=>{const badge=document.createElement('span');badge.textContent=value;meta.append(badge);});
+    const title=document.createElement('h3');title.textContent=activeClinicalCase.title;
+    const scenario=document.createElement('p');scenario.textContent=activeClinicalCase.scenario;
+    body.append(meta,title,scenario);
+    document.getElementById('clinicalCaseSelect').value='';
+    document.getElementById('clinicalResult').hidden=true;
+    document.getElementById('clinicalFeedback').hidden=true;
+    document.getElementById('clinicalQuestionArea').hidden=false;
+    document.getElementById('clinicalAnswerActions').hidden=false;
+    renderClinicalQuestion();
+    if(status){status.className='clinical-ai-status ok';status.textContent='تم إنشاء الحالة بنجاح. ابدأ المحاكاة مرحلةً بمرحلة.';}
+  }catch(error){
+    console.error('AI clinical case error:',error);
+    if(status){status.className='clinical-ai-status error';status.textContent='تعذر إنشاء الحالة: '+error.message;}
+  }finally{button.disabled=false;}
 }
 
 function startClinicalCase(){
