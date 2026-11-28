@@ -2451,6 +2451,12 @@ studentPages.settings.append(settingsCard);
     <p class="small">تاريخ الإصدار: <span id="releaseCurrentDate">—</span></p>
     <p class="small" id="releaseCompatibilityStatus">حالة توافق البيانات: جارٍ الفحص…</p>
     <div class="release-update-box" style="margin:12px 0;padding:12px;border:1px solid #d9e8fa;border-radius:12px;background:#f5f9ff;">
+      <div id="releaseUpdateNotice" hidden role="status" aria-live="polite"
+           style="margin-bottom:10px;padding:12px;border:1px solid #b8d8ff;border-radius:12px;background:#eaf4ff;color:#123f83;">
+        <strong id="releaseUpdateNoticeTitle">يتوفر تحديث جديد</strong>
+        <p class="small" id="releaseUpdateNoticeVersion" style="margin-top:5px;color:#234b7c;"></p>
+        <p class="small" id="releaseUpdateNoticeNotes" style="margin-top:5px;color:#234b7c;"></p>
+      </div>
       <p class="small" id="releaseUpdateStatus" aria-live="polite">يمكنك التحقق من توفر إصدار أحدث.</p>
       <button type="button" class="secondary" id="checkReleaseUpdate">🔄 التحقق من وجود تحديث</button>
       <a id="openPlayStoreUpdate" class="secondary" href="#" hidden
@@ -2534,6 +2540,35 @@ studentPages.settings.append(settingsCard);
             ? remoteRelease.notes.join(' ')
             : (typeof remoteRelease.releaseNotes === 'string' ? remoteRelease.releaseNotes : '');
 
+          const notice = releaseCard.querySelector('#releaseUpdateNotice');
+          const noticeVersion = releaseCard.querySelector('#releaseUpdateNoticeVersion');
+          const noticeNotes = releaseCard.querySelector('#releaseUpdateNoticeNotes');
+          // Compare the date/build suffix used by preview releases (YYYY.MM.DD.N).
+          const getBuildParts = value => {
+            const match = String(value || '').match(/(\\d{4})\\.(\\d{2})\\.(\\d{2})\\.(\\d+)$/);
+            return match ? match.slice(1).map(Number) : null;
+          };
+          const remoteParts = getBuildParts(remoteVersion);
+          const localParts = getBuildParts(localVersion);
+          let isNewer = false;
+          if (remoteParts && localParts) {
+            for (let i = 0; i < remoteParts.length; i++) {
+              if (remoteParts[i] !== localParts[i]) {
+                isNewer = remoteParts[i] > localParts[i];
+                break;
+              }
+            }
+          } else if (remoteVersion !== localVersion) {
+            // Unknown version formats are reported as different, not asserted newer.
+            isNewer = false;
+          }
+
+          if (notice) notice.hidden = !isNewer;
+          if (isNewer) {
+            if (noticeVersion) noticeVersion.textContent = 'الإصدار المتاح: ' + remoteVersion;
+            if (noticeNotes) noticeNotes.textContent = notesText || 'راجع سجل التحديثات لمعرفة التفاصيل.';
+          }
+
           const playStoreLink = releaseCard.querySelector('#openPlayStoreUpdate');
           const playStoreUrl = typeof remoteRelease.playStoreUrl === 'string'
             ? remoteRelease.playStoreUrl.trim() : '';
@@ -2551,12 +2586,13 @@ studentPages.settings.append(settingsCard);
 
           if (remoteVersion === localVersion) {
             updateStatusNode.textContent = 'أنت تستخدم أحدث إصدار متاح (' + localVersion + ').';
-          } else {
-            updateStatusNode.textContent = 'يتوفر إصدار مختلف: ' + remoteVersion + '.';
-            if (notesText) updateStatusNode.textContent += ' ' + notesText;
+          } else if (isNewer) {
+            updateStatusNode.textContent = 'يتوفر إصدار أحدث من النسخة المثبتة.';
             if (!validPlayStoreUrl) {
-              updateStatusNode.textContent += ' عند نشر التطبيق في Google Play سنضيف هنا رابط التحديث الرسمي.';
+              updateStatusNode.textContent += ' هذا إشعار بالتحديث فقط؛ لا يوجد تنزيل أو تثبيت تلقائي حالياً.';
             }
+          } else {
+            updateStatusNode.textContent = 'سجل الإصدارات يعرض إصداراً مختلفاً (' + remoteVersion + ')، لكن لا يمكن تأكيد أنه أحدث من نسختك الحالية.';
           }
         } catch (updateCheckError) {
           updateStatusNode.textContent = 'تعذر الاتصال بسجل الإصدارات المركزي. تحقق من الاتصال بالإنترنت ثم أعد المحاولة.';
