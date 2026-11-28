@@ -2497,7 +2497,7 @@ studentPages.settings.append(settingsCard);
         updateButton.disabled = true;
         updateStatusNode.textContent = 'جارٍ التحقق من الإصدار المنشور…';
         try {
-          const manifestUrl = new URL('https://ddd8cbad.studysmartai.pages.dev/release.json');
+          const manifestUrl = new URL('https://df29604b.studysmartai.pages.dev/release.json');
           manifestUrl.searchParams.set('check', String(Date.now()));
           const response = await fetch(manifestUrl.toString(), { cache: 'no-store' });
           if (!response.ok) throw new Error('release_manifest_unavailable');
