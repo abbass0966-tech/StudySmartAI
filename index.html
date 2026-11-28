@@ -686,6 +686,23 @@ body:has(#studentAppShell:not([hidden])) > header {
 if(window.pdfjsLib)pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 // عنوان Cloudflare Worker. مفتاح Gemini يبقى محفوظاً داخل Cloudflare ولا يوضع هنا.
 const WORKER_URL='https://studysmartai-api.abbass0966.workers.dev';
+
+// Study Smart AI release metadata. This does not modify or clear student data.
+const STUDY_SMART_RELEASE = Object.freeze({
+  version: 'preview-2026.11.28.1',
+  dataSchema: 1
+});
+window.STUDY_SMART_RELEASE = STUDY_SMART_RELEASE;
+try {
+  localStorage.setItem('studyAppRelease', STUDY_SMART_RELEASE.version);
+  if (!localStorage.getItem('studyDataSchemaVersion')) {
+    localStorage.setItem('studyDataSchemaVersion', String(STUDY_SMART_RELEASE.dataSchema));
+  }
+} catch (releaseStorageError) {
+  console.warn('Could not save Study Smart AI release metadata:', releaseStorageError);
+}
+console.info('Study Smart AI release:', STUDY_SMART_RELEASE.version);
+
 const MAX_TEXT_CHARS = 1000;
 let lessons=[];let contents={};try{lessons=JSON.parse(localStorage.getItem('studyLessons')||'[]')}catch(e){}try{contents=JSON.parse(localStorage.getItem('studyContents')||'{}')}catch(e){}
 let selectedLesson=null,currentQuestions=[],examGraded=false;
