@@ -2491,7 +2491,7 @@ studentPages.settings.append(settingsCard);
         updateButton.disabled = true;
         updateStatusNode.textContent = 'جارٍ التحقق من الإصدار المنشور…';
         try {
-          const manifestUrl = new URL('/release.json', window.location.origin);
+          const manifestUrl = new URL('https://ddd8cbad.studysmartai.pages.dev/release.json');
           manifestUrl.searchParams.set('check', String(Date.now()));
           const response = await fetch(manifestUrl.toString(), { cache: 'no-store' });
           if (!response.ok) throw new Error('release_manifest_unavailable');
@@ -2502,6 +2502,32 @@ studentPages.settings.append(settingsCard);
             typeof remoteRelease.version === 'string' ? remoteRelease.version : ''
           );
           if (!remoteVersion.trim()) throw new Error('invalid_release_manifest');
+
+          // Render the centrally maintained release history when it is available.
+          if (Array.isArray(remoteRelease.history) && changelogNode) {
+            changelogNode.replaceChildren();
+            remoteRelease.history.forEach(entry => {
+              const item = document.createElement('div');
+              item.className = 'release-history-item';
+              const heading = document.createElement('p');
+              heading.className = 'small';
+              const strong = document.createElement('strong');
+              strong.textContent = String(entry.version || 'إصدار') + ' — ' + String(entry.date || '');
+              heading.append(strong);
+              const list = document.createElement('ul');
+              list.style.cssText = 'margin:6px 20px 12px 0;padding:0 12px;';
+              const changes = Array.isArray(entry.notes) ? entry.notes :
+                (Array.isArray(entry.changes) ? entry.changes : []);
+              changes.forEach(change => {
+                const li = document.createElement('li');
+                li.className = 'small';
+                li.textContent = String(change);
+                list.append(li);
+              });
+              item.append(heading, list);
+              changelogNode.append(item);
+            });
+          }
 
           const localVersion = currentRelease ? currentRelease.version : '';
           const notesText = Array.isArray(remoteRelease.notes)
