@@ -687,18 +687,77 @@ if(window.pdfjsLib)pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudfl
 // عنوان Cloudflare Worker. مفتاح Gemini يبقى محفوظاً داخل Cloudflare ولا يوضع هنا.
 const WORKER_URL='https://studysmartai-api.abbass0966.workers.dev';
 
-// Study Smart AI release metadata. This does not modify or clear student data.
+// Study Smart AI release manifest. Metadata only: it never edits student records.
 const STUDY_SMART_RELEASE = Object.freeze({
-  version: 'preview-2026.11.28.1',
-  dataSchema: 1
+  app: 'Study Smart AI',
+  version: 'preview-2026.11.28.2',
+  channel: 'preview',
+  releasedAt: '2026-11-28',
+  dataSchema: 1,
+  minimumSupportedDataSchema: 1,
+  features: Object.freeze({
+    medicalAssistant: true,
+    cloudLessons: true,
+    examHistory: true,
+    studySettings: true,
+    releaseInfo: true
+  })
 });
+
+// سجل مختصر للتغييرات بين الإصدارات.
+const STUDY_SMART_CHANGELOG = Object.freeze([
+  Object.freeze({
+    version: 'preview-2026.11.28.2',
+    date: '2026-11-28',
+    changes: Object.freeze([
+      'إضافة سجل مركزي لمعلومات الإصدار.',
+      'إضافة مفاتيح تحكم بالميزات مع إبقاء الميزات الحالية مفعّلة.',
+      'إضافة فحص توافق آمن لمخطط البيانات دون تعديل بيانات الطلاب.'
+    ])
+  }),
+  Object.freeze({
+    version: 'preview-2026.11.28.1',
+    date: '2026-11-28',
+    changes: Object.freeze(['تسجيل رقم الإصدار ومخطط البيانات الحالي.'])
+  })
+]);
+
 window.STUDY_SMART_RELEASE = STUDY_SMART_RELEASE;
+window.STUDY_SMART_CHANGELOG = STUDY_SMART_CHANGELOG;
+window.isStudySmartFeatureEnabled = function (featureName) {
+  return Object.prototype.hasOwnProperty.call(STUDY_SMART_RELEASE.features, featureName)
+    && STUDY_SMART_RELEASE.features[featureName] === true;
+};
+
+// فحص توافق فقط؛ لا توجد ترحيلات تلقائية ولا حذف أو نقل لأي بيانات.
 try {
+  const storedSchemaRaw = localStorage.getItem('studyDataSchemaVersion');
+  const storedSchema = storedSchemaRaw === null ? null : Number(storedSchemaRaw);
+  const schemaIsValid = storedSchema === null || Number.isInteger(storedSchema);
+  const schemaIsSupported = schemaIsValid && (
+    storedSchema === null ||
+    (storedSchema >= STUDY_SMART_RELEASE.minimumSupportedDataSchema &&
+     storedSchema <= STUDY_SMART_RELEASE.dataSchema)
+  );
+
+  window.STUDY_SMART_COMPATIBILITY = Object.freeze({
+    supported: schemaIsSupported,
+    storedDataSchema: storedSchema,
+    currentDataSchema: STUDY_SMART_RELEASE.dataSchema
+  });
+
   localStorage.setItem('studyAppRelease', STUDY_SMART_RELEASE.version);
-  if (!localStorage.getItem('studyDataSchemaVersion')) {
+  if (storedSchema === null) {
     localStorage.setItem('studyDataSchemaVersion', String(STUDY_SMART_RELEASE.dataSchema));
   }
+  if (!schemaIsSupported) {
+    console.warn('Study Smart AI: stored data schema needs a compatibility review.', window.STUDY_SMART_COMPATIBILITY);
+  }
 } catch (releaseStorageError) {
+  window.STUDY_SMART_COMPATIBILITY = Object.freeze({
+    supported: null,
+    reason: 'storage_unavailable'
+  });
   console.warn('Could not save Study Smart AI release metadata:', releaseStorageError);
 }
 console.info('Study Smart AI release:', STUDY_SMART_RELEASE.version);
