@@ -2521,7 +2521,7 @@ async function generateAIClinicalCase(){
       if(first<0 || last<=first) throw new Error('رد الذكاء الاصطناعي ليس بصيغة JSON المطلوبة.');
       data=JSON.parse(cleaned.slice(first,last+1));
     }
-    if(!data || !data.title || !data.scenario || !Array.isArray(data.questions) || data.questions.length<3) throw new Error('الحالة المُنشأة غير مكتملة. حاول مرة أخرى.');
+    if(!data || !data.title || !data.scenario || !Array.isArray(data.questions) || data.questions.length<4) throw new Error('الحالة المُنشأة غير مكتملة. حاول مرة أخرى.');
     const questions=data.questions.slice(0,4).map((q,i)=>({q:String(q.q||''),options:Array.isArray(q.options)?q.options.map(String):[],answer:Number(q.answer),why:String(q.why||'راجع البروتوكول السريري المعتمد والمراجع العلمية.')}));
     if(questions.some(q=>!q.q || q.options.length<2 || !Number.isInteger(q.answer) || q.answer<0 || q.answer>=q.options.length)) throw new Error('بعض أسئلة الحالة غير مكتملة. أعد إنشاء الحالة.');
     activeClinicalCase={id:'ai-'+Date.now(),title:String(data.title),specialty:String(data.specialty||specialty),level:String(data.level||level),scenario:String(data.scenario),questions};
@@ -2573,13 +2573,36 @@ function startClinicalCase(){
 function renderClinicalQuestion(){
   if(!activeClinicalCase) return;
   const question = activeClinicalCase.questions[clinicalQuestionIndex];
+  if(!question) return;
   const area = document.getElementById('clinicalQuestionArea');
   area.innerHTML = '';
-  const progress = document.createElement('p');
-  progress.className = 'small';
-  progress.textContent = `السؤال ${clinicalQuestionIndex+1} من ${activeClinicalCase.questions.length}`;
-  const heading = document.createElement('h4'); heading.textContent = question.q;
-  area.append(progress,heading);
+
+  const stages = [
+    {title:'المرحلة الأولى: التقييم الأولي', hint:'قيّم حالة المريض وحدد الأولويات السريرية.'},
+    {title:'المرحلة الثانية: اختيار الفحوصات', hint:'اختر الفحص أو الإجراء الأنسب بناءً على الحالة.'},
+    {title:'المرحلة الثالثة: التشخيص', hint:'حلّل المعطيات وحدد التشخيص أو التفسير الأرجح.'},
+    {title:'المرحلة الرابعة: خطة العلاج والتدبير', hint:'اختر خطة التدبير الأكثر أماناً وفق البروتوكول.'}
+  ];
+  const stage = stages[clinicalQuestionIndex] || {
+    title:`المرحلة ${clinicalQuestionIndex+1}`,
+    hint:'اختر الإجابة الأنسب.'
+  };
+
+  const progress = document.createElement('div');
+  progress.className = 'clinical-case-meta';
+  const badge = document.createElement('span');
+  badge.textContent = `المرحلة ${clinicalQuestionIndex+1} من ${activeClinicalCase.questions.length}`;
+  progress.append(badge);
+
+  const stageHeading = document.createElement('h4');
+  stageHeading.textContent = stage.title;
+  const hint = document.createElement('p');
+  hint.className = 'small';
+  hint.textContent = stage.hint;
+  const questionHeading = document.createElement('h4');
+  questionHeading.textContent = question.q;
+
+  area.append(progress,stageHeading,hint,questionHeading);
   question.options.forEach((option,index) => {
     const label = document.createElement('label');
     label.className = 'clinical-option';
@@ -2592,6 +2615,7 @@ function renderClinicalQuestion(){
   document.getElementById('clinicalFeedback').hidden = true;
   document.getElementById('clinicalCheckBtn').hidden = false;
   document.getElementById('clinicalNextBtn').hidden = true;
+  area.scrollIntoView({behavior:'smooth',block:'start'});
 }
 
 function checkClinicalAnswer(){
@@ -2616,7 +2640,10 @@ function checkClinicalAnswer(){
   document.getElementById('clinicalCheckBtn').hidden = true;
   const next = document.getElementById('clinicalNextBtn');
   next.hidden = false;
-  next.textContent = clinicalQuestionIndex === activeClinicalCase.questions.length-1 ? 'عرض النتيجة' : 'السؤال التالي';
+  const nextStageLabels = ['الانتقال إلى اختيار الفحوصات','الانتقال إلى مرحلة التشخيص','الانتقال إلى خطة العلاج والتدبير'];
+  next.textContent = clinicalQuestionIndex === activeClinicalCase.questions.length-1
+    ? 'عرض النتيجة النهائية'
+    : (nextStageLabels[clinicalQuestionIndex] || 'المرحلة التالية');
 }
 
 function nextClinicalQuestion(){
