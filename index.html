@@ -473,6 +473,30 @@ body:has(#studentAppShell:not([hidden])) > header {
 .medical-selected-file{margin:4px 0 10px}.medical-disclaimer{font-size:11px;line-height:1.8;color:#8a4b12;background:#fff8e9;border:1px solid #f5dfb6;padding:10px;border-radius:10px;margin-top:12px}
 .medical-actions button{flex:1;min-width:130px}
 
+
+/* Clinical case training */
+.clinical-cases-card{background:#fff;border:1px solid #dce8f6;border-radius:18px;padding:14px;box-shadow:0 5px 18px #17365d0d}
+.clinical-intro{display:flex;align-items:center;gap:12px;padding:12px;background:#eff6ff;border-radius:14px;margin-bottom:12px}
+.clinical-intro h3{color:#1558ad;font-size:17px}.clinical-intro p{font-size:12px;color:#64748b;margin-top:3px}
+.clinical-notice{font-size:12px;line-height:1.8;color:#80520d;background:#fff8e9;border:1px solid #f5dfb6;padding:10px;border-radius:10px;margin:10px 0}
+.clinical-case-body{background:#f6f9fe;border:1px solid #e3edf8;border-radius:13px;padding:13px;margin:12px 0;line-height:1.9}
+.clinical-case-meta{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:9px}
+.clinical-case-meta span{font-size:11px;background:#e5efff;color:#1558ad;border-radius:20px;padding:3px 9px}
+.clinical-question-area{border:1px solid #dce7f5;border-radius:13px;padding:13px;margin:12px 0;background:#fff}
+.clinical-question-area h4{font-size:15px;color:#17365d;margin-bottom:10px}
+.clinical-option{display:flex;gap:9px;align-items:flex-start;padding:10px;border:1px solid #e0e8f2;border-radius:10px;margin:7px 0;cursor:pointer;line-height:1.7}
+.clinical-option input{margin-top:6px}
+.clinical-option:has(input:checked){border-color:#1769d2;background:#eef5ff}
+.clinical-option.correct{background:#eaf8ef!important;border-color:#31a354!important}
+.clinical-option.wrong{background:#fff0f0!important;border-color:#d92d20!important}
+.clinical-feedback{padding:12px;border-radius:11px;margin:10px 0;line-height:1.8;background:#f1f5f9}
+.clinical-feedback.good{background:#eaf8ef;color:#176b35}
+.clinical-feedback.bad{background:#fff0f0;color:#a11}
+.clinical-actions{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.clinical-actions button{flex:1;min-width:130px}
+.clinical-result{padding:16px;background:#eff6ff;border:1px solid #d5e8ff;border-radius:13px;text-align:center;margin-top:12px}
+.clinical-result strong{font-size:24px;color:#1558ad}
+
 </style></head><body>
 <header><h1>Study Smart AI</h1><p>مساعدك الدراسي الذكي — ارفع محاضرتك، افهمها، واختبر نفسك</p></header>
 <main>
@@ -2049,6 +2073,50 @@ let studentPages = {};
 let studentPageButtons = {};
 let appLayoutReady = false;
 
+const clinicalCaseBank = [
+  {
+    id: 'hypoglycemia',
+    title: 'انخفاض سكر الدم',
+    specialty: 'تمريض باطني',
+    level: 'متوسط',
+    scenario: 'مريض بالغ لديه تاريخ مرضي بالسكري، وصل إلى القسم وهو يتعرق ويشعر برجفة وجوع شديد. يبدو مرتبكاً قليلاً، وقياس سكر الدم بجانب السرير 52 mg/dL. المريض مستيقظ وقادر على البلع بأمان.',
+    questions: [
+      {q:'ما المشكلة الأكثر احتمالاً التي يجب التعامل معها فوراً؟', options:['انخفاض سكر الدم','ارتفاع ضغط الدم','جفاف بسيط','حساسية جلدية'], answer:0, why:'القراءة أقل من 70 mg/dL مع التعرق والرجفة والارتباك تتوافق مع انخفاض سكر الدم، ويجب التعامل معها سريعاً وفق بروتوكول المنشأة.'},
+      {q:'ما الإجراء الأول الأنسب ما دام المريض مستيقظاً وقادراً على البلع بأمان؟', options:['إعطاؤه طعاماً دسماً فقط','إعطاء مصدر سريع الامتصاص للكربوهيدرات وفق البروتوكول','إجباره على المشي','منعه من تناول أي شيء'], answer:1, why:'في حالة الوعي والقدرة الآمنة على البلع، يُستخدم مصدر سريع الامتصاص للكربوهيدرات وفق بروتوكول المؤسسة، ثم يُعاد فحص السكر في الوقت المحدد بالبروتوكول.'},
+      {q:'إذا أصبح المريض فاقداً للوعي أو غير قادر على البلع، فما التصرف الأكثر أماناً؟', options:['إعطاؤه عصيراً بالفم','وضع الطعام في فمه','عدم إعطائه شيئاً عن طريق الفم وطلب المساعدة العاجلة واتباع بروتوكول الطوارئ','الانتظار حتى يستيقظ'], answer:2, why:'إعطاء الطعام أو السوائل بالفم مع ضعف الوعي قد يسبب الاختناق أو الاستنشاق الرئوي. اطلب المساعدة فوراً واتبع بروتوكول علاج انخفاض السكر للمريض غير القادر على البلع.'}
+    ]
+  },
+  {
+    id: 'asthma',
+    title: 'نوبة ربو حادة',
+    specialty: 'تمريض طوارئ',
+    level: 'متوسط',
+    scenario: 'مريض عمره 24 عاماً لديه تاريخ ربو، حضر بضيق نفس وصفير واضح وصعوبة في إكمال الجمل. تشبع الأكسجين 89% على هواء الغرفة، ويبدو عليه الإجهاد.',
+    questions: [
+      {q:'ما الأولوية في التقييم الأولي؟', options:['تقييم مجرى الهواء والتنفس والدورة الدموية (ABC)','أخذ التاريخ العائلي بالتفصيل أولاً','قياس الوزن والطول','تأجيل التقييم حتى يهدأ'], answer:0, why:'ضيق النفس ونقص التشبع قد يشيران إلى تدهور تنفسي. يبدأ التقييم بالأولويات الحيوية ABC مع طلب المساعدة حسب شدة الحالة.'},
+      {q:'أي وضعية قد تساعد المريض أثناء التقييم والتدخل؟', options:['الاستلقاء مسطحاً','الجلوس بوضع مريح مع دعم التنفس','وضعية ترندلينبورغ','الانبطاح'], answer:1, why:'السماح للمريض بالجلوس في وضع مريح غالباً يساعده على التنفس. تجنب إجباره على الاستلقاء إذا كان ذلك يزيد ضيق النفس.'},
+      {q:'ما التصرف المناسب بالتوازي مع التقييم؟', options:['ترك المريض وحده','تأخير طلب المساعدة حتى ظهور الزرقة','مراقبة العلامات الحيوية والتشبع، وبدء التدخلات المقررة وفق البروتوكول والتصعيد العاجل','إعطاؤه مهدئاً من تلقاء نفسك'], answer:2, why:'تحتاج النوبة الشديدة إلى مراقبة متقاربة، وتدخلات علاجية حسب أوامر الطبيب والبروتوكول المحلي، مع تصعيد عاجل عند علامات الشدة أو الإرهاق.'}
+    ]
+  },
+  {
+    id: 'stroke',
+    title: 'اشتباه سكتة دماغية',
+    specialty: 'تمريض طوارئ',
+    level: 'متوسط',
+    scenario: 'امرأة عمرها 67 عاماً ظهرت عليها فجأة صعوبة في الكلام وتدلي في جانب الوجه وضعف في الذراع اليمنى أثناء تناول الإفطار. أحد أفراد الأسرة يؤكد أنها كانت طبيعية قبل ذلك بقليل.',
+    questions: [
+      {q:'ما الإجراء الأهم دون تأخير؟', options:['تفعيل مسار/نداء السكتة الدماغية في المنشأة فوراً','انتظار تحسن الأعراض','إعطاؤها وجبة','إرسالها إلى المنزل للراحة'], answer:0, why:'العجز العصبي المفاجئ يستدعي تقييماً عاجلاً وتفعيل مسار السكتة الدماغية؛ الوقت يؤثر في خيارات العلاج والنتائج.'},
+      {q:'أي معلومة زمنية يجب توثيقها بدقة؟', options:['وقت آخر وجبة فقط','آخر وقت كانت فيه المريضة بحالتها الطبيعية (Last Known Well)','وقت آخر زيارة للمستشفى','وقت النوم المعتاد'], answer:1, why:'وقت آخر حالة طبيعية معروف عنصر أساسي في تقييم أهلية المريضة للتدخلات العاجلة.'},
+      {q:'ما الذي ينبغي تجنبه قبل تقييم البلع؟', options:['تقييم العلامات الحيوية','قياس سكر الدم حسب البروتوكول','إعطاء ماء أو طعام أو أدوية بالفم','تجهيز معلومات الأدوية الحالية'], answer:2, why:'قد يصاحب السكتة اضطراب في البلع وخطر الاستنشاق الرئوي؛ لا تعطِ شيئاً بالفم حتى يتم تقييم البلع وفق البروتوكول.'}
+    ]
+  }
+];
+
+let activeClinicalCase = null;
+let clinicalQuestionIndex = 0;
+let clinicalScore = 0;
+let clinicalAnswered = false;
+
 function buildStudentLayout() {
   if (appLayoutReady) return;
 
@@ -2116,6 +2184,7 @@ if (logoutSection) logoutSection.remove();
 ['profile','ملفي الشخصي'],
 ['settings','الإعدادات'],
 ['medicalAssistant','المساعد الطبي والصيدلاني'],
+['clinicalCases','الحالات السريرية'],
 ['more','المزيد']
 ];
 
@@ -2177,6 +2246,7 @@ shortcuts.className = 'main-feature-grid';
 const features = [
   ['lectures','📚','محاضراتي','feature-purple'],
   ['medicalAssistant','🩺','المساعد الطبي','feature-green'],
+  ['clinicalCases','🩺','الحالات السريرية','feature-orange'],
   ['summary','🧠','الذكاء الاصطناعي','feature-green'],
   ['createExam','📝','الاختبارات','feature-orange'],
   ['history','📊','تقارير الأداء','feature-blue']
@@ -2291,6 +2361,7 @@ moreMenu.className = 'dashboard-shortcuts';
 
 [
 ['medicalAssistant','🩺 المساعد الطبي والصيدلاني'],
+['clinicalCases','🩺 الحالات السريرية'],
 ['summary','📝 تلخيص المحاضرات'],
 ['explain','💡 شرح المحاضرات'],
 ['createExam','✍️ إنشاء امتحان'],
@@ -2338,13 +2409,158 @@ studentPages.more.append(moreMenu);
   `;
   studentPages.medicalAssistant.append(medicalCard);
 
+  // قسم الحالات السريرية التدريبية
+  const clinicalCasesCard = document.createElement('div');
+  clinicalCasesCard.className = 'clinical-cases-card';
+  clinicalCasesCard.innerHTML = `
+    <div class="clinical-intro">
+      <div class="medical-icon">🩺</div>
+      <div><h3>التدريب على الحالات السريرية</h3>
+      <p>حالات تعليمية افتراضية لاختبار التفكير السريري واتخاذ الأولويات.</p></div>
+    </div>
+    <div class="clinical-notice">جميع الحالات افتراضية ولأغراض التعليم فقط، ولا تمثل بديلاً عن التقييم السريري أو بروتوكولات المنشأة الصحية.</div>
+    <label class="field" for="clinicalCaseSelect">اختر الحالة التدريبية</label>
+    <select id="clinicalCaseSelect">
+      <option value="">اختر حالة للبدء</option>
+      ${clinicalCaseBank.map(item => `<option value="${item.id}">${item.title} — ${item.specialty}</option>`).join('')}
+    </select>
+    <div class="clinical-case-body" id="clinicalCaseBody">
+      <p class="small">اختر إحدى الحالات أعلاه ثم اضغط «ابدأ الحالة».</p>
+    </div>
+    <div class="clinical-actions">
+      <button type="button" id="clinicalStartBtn">ابدأ الحالة</button>
+      <button type="button" class="secondary" id="clinicalRestartBtn">إعادة الحالة</button>
+    </div>
+    <div id="clinicalQuestionArea" class="clinical-question-area" hidden></div>
+    <div id="clinicalFeedback" class="clinical-feedback" hidden></div>
+    <div class="clinical-actions" id="clinicalAnswerActions" hidden>
+      <button type="button" id="clinicalCheckBtn">تحقق من الإجابة</button>
+      <button type="button" id="clinicalNextBtn" hidden>السؤال التالي</button>
+    </div>
+    <div id="clinicalResult" class="clinical-result" hidden></div>
+  `;
+  studentPages.clinicalCases.append(clinicalCasesCard);
+
   // أضف واجهة التطبيق إلى الصفحة أولاً حتى تصبح عناصر المساعد الطبي متاحة في DOM.
   main.append(studentAppShell);
 
   // اربط أحداث أزرار المساعد بعد ظهور عناصرها في الصفحة.
   setupMedicalAssistant();
+  setupClinicalCases();
 
   appLayoutReady = true;
+}
+
+
+function setupClinicalCases(){
+  const select = document.getElementById('clinicalCaseSelect');
+  const start = document.getElementById('clinicalStartBtn');
+  const restart = document.getElementById('clinicalRestartBtn');
+  const check = document.getElementById('clinicalCheckBtn');
+  const next = document.getElementById('clinicalNextBtn');
+  if(!select || !start || !restart || !check || !next) return;
+  select.addEventListener('change', () => {
+    activeClinicalCase = null;
+    document.getElementById('clinicalCaseBody').innerHTML = '<p class="small">اضغط «ابدأ الحالة» لعرض السيناريو والأسئلة.</p>';
+    document.getElementById('clinicalQuestionArea').hidden = true;
+    document.getElementById('clinicalFeedback').hidden = true;
+    document.getElementById('clinicalAnswerActions').hidden = true;
+    document.getElementById('clinicalResult').hidden = true;
+  });
+  start.addEventListener('click', startClinicalCase);
+  restart.addEventListener('click', startClinicalCase);
+  check.addEventListener('click', checkClinicalAnswer);
+  next.addEventListener('click', nextClinicalQuestion);
+}
+
+function startClinicalCase(){
+  const id = document.getElementById('clinicalCaseSelect')?.value;
+  const chosen = clinicalCaseBank.find(item => item.id === id);
+  if(!chosen){ alert('اختر حالة سريرية أولاً.'); return; }
+  activeClinicalCase = chosen;
+  clinicalQuestionIndex = 0;
+  clinicalScore = 0;
+  clinicalAnswered = false;
+  const body = document.getElementById('clinicalCaseBody');
+  body.innerHTML = '';
+  const meta = document.createElement('div');
+  meta.className = 'clinical-case-meta';
+  [chosen.specialty, 'المستوى: '+chosen.level, chosen.questions.length+' أسئلة'].forEach(label => {
+    const badge = document.createElement('span'); badge.textContent = label; meta.append(badge);
+  });
+  const title = document.createElement('h3'); title.textContent = chosen.title;
+  const scenario = document.createElement('p'); scenario.textContent = chosen.scenario;
+  body.append(meta,title,scenario);
+  document.getElementById('clinicalResult').hidden = true;
+  document.getElementById('clinicalFeedback').hidden = true;
+  document.getElementById('clinicalQuestionArea').hidden = false;
+  document.getElementById('clinicalAnswerActions').hidden = false;
+  renderClinicalQuestion();
+}
+
+function renderClinicalQuestion(){
+  if(!activeClinicalCase) return;
+  const question = activeClinicalCase.questions[clinicalQuestionIndex];
+  const area = document.getElementById('clinicalQuestionArea');
+  area.innerHTML = '';
+  const progress = document.createElement('p');
+  progress.className = 'small';
+  progress.textContent = `السؤال ${clinicalQuestionIndex+1} من ${activeClinicalCase.questions.length}`;
+  const heading = document.createElement('h4'); heading.textContent = question.q;
+  area.append(progress,heading);
+  question.options.forEach((option,index) => {
+    const label = document.createElement('label');
+    label.className = 'clinical-option';
+    const input = document.createElement('input');
+    input.type = 'radio'; input.name = 'clinicalAnswer'; input.value = String(index);
+    const text = document.createElement('span'); text.textContent = option;
+    label.append(input,text); area.append(label);
+  });
+  clinicalAnswered = false;
+  document.getElementById('clinicalFeedback').hidden = true;
+  document.getElementById('clinicalCheckBtn').hidden = false;
+  document.getElementById('clinicalNextBtn').hidden = true;
+}
+
+function checkClinicalAnswer(){
+  if(!activeClinicalCase || clinicalAnswered) return;
+  const selected = document.querySelector('input[name="clinicalAnswer"]:checked');
+  if(!selected){ alert('اختر إجابة أولاً.'); return; }
+  const question = activeClinicalCase.questions[clinicalQuestionIndex];
+  const chosenIndex = Number(selected.value);
+  const correct = chosenIndex === question.answer;
+  if(correct) clinicalScore++;
+  clinicalAnswered = true;
+  document.querySelectorAll('.clinical-option').forEach((label,index) => {
+    const input = label.querySelector('input');
+    input.disabled = true;
+    if(index === question.answer) label.classList.add('correct');
+    else if(index === chosenIndex) label.classList.add('wrong');
+  });
+  const feedback = document.getElementById('clinicalFeedback');
+  feedback.hidden = false;
+  feedback.className = 'clinical-feedback ' + (correct ? 'good' : 'bad');
+  feedback.textContent = (correct ? 'إجابة صحيحة. ' : 'ليست الإجابة الصحيحة. الإجابة الصحيحة: '+question.options[question.answer]+'. ') + question.why;
+  document.getElementById('clinicalCheckBtn').hidden = true;
+  const next = document.getElementById('clinicalNextBtn');
+  next.hidden = false;
+  next.textContent = clinicalQuestionIndex === activeClinicalCase.questions.length-1 ? 'عرض النتيجة' : 'السؤال التالي';
+}
+
+function nextClinicalQuestion(){
+  if(!activeClinicalCase || !clinicalAnswered) return;
+  if(clinicalQuestionIndex < activeClinicalCase.questions.length-1){
+    clinicalQuestionIndex++;
+    renderClinicalQuestion();
+    return;
+  }
+  const total = activeClinicalCase.questions.length;
+  const result = document.getElementById('clinicalResult');
+  result.hidden = false;
+  result.innerHTML = `<p>انتهت الحالة التدريبية: ${activeClinicalCase.title}</p><strong>${clinicalScore} / ${total}</strong><p>${clinicalScore === total ? 'ممتاز! أجبت عن جميع الأسئلة بشكل صحيح.' : 'واصل التدريب وراجع تفسيرات الإجابات لتحسين أدائك.'}</p>`;
+  document.getElementById('clinicalQuestionArea').hidden = true;
+  document.getElementById('clinicalFeedback').hidden = true;
+  document.getElementById('clinicalAnswerActions').hidden = true;
 }
 
 function navigateStudentPage(pageName) {
@@ -2356,7 +2572,7 @@ function navigateStudentPage(pageName) {
   studentPageButtons[key].classList.toggle(
     'active',
     key === pageName ||
-    (key === 'more' && ['summary','explain','createExam','comprehensive','history','settings','medicalAssistant'].includes(pageName))
+    (key === 'more' && ['summary','explain','createExam','comprehensive','history','settings','medicalAssistant','clinicalCases'].includes(pageName))
   );
 }
   });
