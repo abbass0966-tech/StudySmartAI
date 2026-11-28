@@ -499,6 +499,8 @@ body:has(#studentAppShell:not([hidden])) > header {
 .clinical-result{padding:16px;background:#eff6ff;border:1px solid #d5e8ff;border-radius:13px;text-align:center;margin-top:12px}
 .clinical-result strong{font-size:24px;color:#1558ad}
 
+
+.clinical-history-panel{margin-top:22px;padding:16px;border:1px solid #dbe7f5;border-radius:14px;background:#f8fbff}.clinical-history-panel h4{margin:0 0 12px}.clinical-history-list{display:grid;gap:9px}.clinical-history-item{display:grid;gap:4px;padding:10px;background:#fff;border:1px solid #e4edf8;border-radius:10px}.clinical-history-item span{font-size:12px;color:#52647a;line-height:1.7}
 </style></head><body>
 <header><h1>Study Smart AI</h1><p>مساعدك الدراسي الذكي — ارفع محاضرتك، افهمها، واختبر نفسك</p></header>
 <main>
@@ -2450,6 +2452,7 @@ studentPages.more.append(moreMenu);
       <button type="button" id="clinicalNextBtn" hidden>السؤال التالي</button>
     </div>
     <div id="clinicalResult" class="clinical-result" hidden></div>
+    <div class="clinical-history-panel"><h4>سجل تدريباتك السابقة</h4><div id="clinicalHistory" class="clinical-history-list"><p class="small">لم تُسجّل نتائج بعد.</p></div></div>
   `;
   studentPages.clinicalCases.append(clinicalCasesCard);
 
@@ -2473,6 +2476,7 @@ function setupClinicalCases(){
   const generate = document.getElementById('clinicalGenerateBtn');
   if(!select || !start || !restart || !check || !next) return;
   if(generate) generate.addEventListener('click', generateAIClinicalCase);
+  renderClinicalHistory();
   select.addEventListener('change', () => {
     activeClinicalCase = null;
     document.getElementById('clinicalCaseBody').innerHTML = '<p class="small">اضغط «ابدأ الحالة» لعرض السيناريو والأسئلة.</p>';
@@ -2626,9 +2630,41 @@ function nextClinicalQuestion(){
   const result = document.getElementById('clinicalResult');
   result.hidden = false;
   result.innerHTML = `<p>انتهت الحالة التدريبية: ${activeClinicalCase.title}</p><strong>${clinicalScore} / ${total}</strong><p>${clinicalScore === total ? 'ممتاز! أجبت عن جميع الأسئلة بشكل صحيح.' : 'واصل التدريب وراجع تفسيرات الإجابات لتحسين أدائك.'}</p>`;
+  saveClinicalResult({title:activeClinicalCase.title,specialty:activeClinicalCase.specialty||'عام',level:activeClinicalCase.level||'غير محدد',score:clinicalScore,total,source:String(activeClinicalCase.id||'').startsWith('ai-')?'ذكاء اصطناعي':'حالة جاهزة',date:new Date().toISOString()});
   document.getElementById('clinicalQuestionArea').hidden = true;
   document.getElementById('clinicalFeedback').hidden = true;
   document.getElementById('clinicalAnswerActions').hidden = true;
+}
+
+
+function clinicalHistoryKey(){
+  return 'studyClinicalHistory_' + (currentStudent?.id || 'guest');
+}
+function loadClinicalHistory(){
+  try { const value=JSON.parse(localStorage.getItem(clinicalHistoryKey())||'[]'); return Array.isArray(value)?value:[]; }
+  catch(error){ return []; }
+}
+function saveClinicalResult(record){
+  const history=loadClinicalHistory();
+  history.unshift(record);
+  try { localStorage.setItem(clinicalHistoryKey(),JSON.stringify(history.slice(0,50))); }
+  catch(error){ console.warn('تعذر حفظ سجل الحالات السريرية',error); }
+  renderClinicalHistory();
+}
+function renderClinicalHistory(){
+  const box=document.getElementById('clinicalHistory');
+  if(!box) return;
+  const history=loadClinicalHistory();
+  box.textContent='';
+  if(!history.length){ const empty=document.createElement('p');empty.className='small';empty.textContent='لم تُسجّل نتائج بعد.';box.append(empty);return; }
+  history.slice(0,12).forEach(item=>{
+    const row=document.createElement('div');row.className='clinical-history-item';
+    const heading=document.createElement('strong');heading.textContent=item.title||'حالة سريرية';
+    const details=document.createElement('span');
+    const date=item.date?new Date(item.date).toLocaleString('ar'):'';
+    details.textContent=`${item.specialty||'عام'} • ${item.level||''} • النتيجة ${item.score}/${item.total} • ${item.source||'تدريب'} • ${date}`;
+    row.append(heading,details);box.append(row);
+  });
 }
 
 function navigateStudentPage(pageName) {
