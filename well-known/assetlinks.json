@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "dev.pages.studysmartai.twa",
+      "sha256_cert_fingerprints": [
+        "31:0E:81:86:A9:C2:C2:24:29:E2:DB:AC:D1:EF:16:3A:CF:EC:32:72:8D:54:07:FE:75:78:D8:36:C5:D3:DB:A4"
+      ]
+    }
+  }
+]
