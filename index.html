@@ -1275,7 +1275,8 @@ async function sendChunk(text, count) {
 const response = await fetch(WORKER_URL, {
 method: 'POST',
 headers: {
-'Content-Type': 'text/plain'
+'Content-Type': 'text/plain',
+'Authorization': 'Bearer ' + studentToken
 },
 body: JSON.stringify({
   action,
@@ -1486,7 +1487,8 @@ async function generateComprehensiveExam(){
       const response = await fetch(WORKER_URL,{
         method:'POST',
         headers:{
-          'Content-Type':'text/plain'
+          'Content-Type':'text/plain',
+          'Authorization':'Bearer ' + studentToken
         },
         body:JSON.stringify({
           action:'exam',
