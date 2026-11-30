@@ -1259,7 +1259,7 @@ function splitTextIntoChunks(text, maxChars = 8000) {
 }
 async function callWorker(action) {
 const selected = getSelectedText();
-const chunks = splitTextIntoChunks(selected.text, 3000);
+const chunks = splitTextIntoChunks(selected.text, 6000);
 
 if (!chunks.length) {
 throw new Error('لا يوجد محتوى لتحليله.');
