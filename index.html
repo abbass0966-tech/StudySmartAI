@@ -3138,17 +3138,57 @@ function bindProfessionalAdminForms(){
       }
       extracted=extracted.replace(/\s+/g,' ').trim();
       if(extracted.length<100)throw new Error('لم أستطع استخراج نص كافٍ. إذا كان PDF عبارة عن صور ممسوحة ضوئياً، حوّله إلى PDF قابل للبحث أو Word أولاً.');
-      const chunks=[];for(let i=0;i<extracted.length;i+=16000)chunks.push(extracted.slice(i,i+16000));let imported=0,needsReview=0;
+      // تقسيم أولي صغير، مع إعادة تقسيم أي جزء يصل إلى سقف Gemini أو يرجع JSON غير مكتمل.
+      const chunks=[];const chunkSize=1800;let start=0;
+      while(start<extracted.length){
+        let end=Math.min(start+chunkSize,extracted.length);
+        if(end<extracted.length){const boundary=extracted.lastIndexOf(' ',end);if(boundary>start+1000)end=boundary;}
+        const part=extracted.slice(start,end).trim();if(part)chunks.push(part);
+        start=end;
+      }
+      let imported=0,needsReview=0,duplicates=0,invalid=0,processedParts=0;
+      const parseExtractedQuestions = value => {
+        let raw=String(value||'').trim().replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,'').trim();
+        try{return JSON.parse(raw);}catch(_){
+          const first=raw.indexOf('{'),last=raw.lastIndexOf('}');
+          if(first>=0&&last>first)return JSON.parse(raw.slice(first,last+1));
+          throw new Error('استجابة JSON غير مكتملة');
+        }
+      };
+      const extractFully = async (part, depth=0) => {
+        processedParts++;
+        progress.textContent='تحليل الملف... الجزء '+processedParts+' (أُضيف '+imported+' سؤالاً حتى الآن)';
+        let parsed=null,needsSplit=false;
+        try{
+          const response=await cloudRequest('professional_extract_questions',{text:part,language:'العربية',track:currentStudent?.track||'nursing'});
+          parsed=parseExtractedQuestions(response.result);
+          if(!Array.isArray(parsed.questions))throw new Error('لم تُرجع الخدمة قائمة أسئلة');
+          // وصول العدد إلى الحد الأعلى يعني احتمال وجود أسئلة أخرى لم تظهر في الرد.
+          if(parsed.questions.length>=6)needsSplit=true;
+        }catch(error){needsSplit=true;}
+        if(needsSplit){
+          if(depth>=4||part.length<500){
+            if(parsed&&Array.isArray(parsed.questions)&&parsed.questions.length)return parsed.questions;
+            throw new Error('تعذر استخراج جزء من الملف بصورة موثوقة بعد إعادة المحاولة. أُبقيت الأسئلة التي حُفظت بالفعل ولم تُحذف.');
+          }
+          let middle=Math.floor(part.length/2);const boundary=part.lastIndexOf(' ',middle);if(boundary>part.length*0.3)middle=boundary;
+          const left=part.slice(0,middle).trim(),right=part.slice(Math.max(0,middle-120)).trim();
+          const combined=[];
+          if(left)combined.push(...await extractFully(left,depth+1));
+          if(right)combined.push(...await extractFully(right,depth+1));
+          return combined;
+        }
+        return parsed.questions;
+      };
       for(let c=0;c<chunks.length;c++){
-        progress.textContent='تحليل الجزء '+(c+1)+' من '+chunks.length+' باستخدام Gemini...';
-        const response=await cloudRequest('professional_extract_questions',{text:chunks[c],language:'العربية',track:currentStudent?.track||'nursing'});
-        let parsed;try{const raw=String(response.result||'').replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,'').trim();parsed=JSON.parse(raw);}catch(_){throw new Error('لم يرجع الذكاء الاصطناعي JSON صالحاً في الجزء '+(c+1)+'.');}
-        const questions=Array.isArray(parsed.questions)?parsed.questions:[];
-        for(const q of questions){if(!q||typeof q.question!=='string'||!Array.isArray(q.options)||q.options.length!==4||!Number.isInteger(Number(q.answer))||Number(q.answer)<0||Number(q.answer)>3||q.options.some(x=>typeof x!=='string'||!x.trim()))continue;
-          await cloudRequest('admin_add_question',{exam_id:examId,question_text:q.question,options:q.options,correct_option:Number(q.answer),difficulty:['easy','medium','hard'].includes(q.difficulty)?q.difficulty:'medium',explanation:String(q.explanation||'')+(q.answer_source==='ai_suggested'?' [إجابة مقترحة بواسطة الذكاء الاصطناعي — تتطلب مراجعة علمية]':'')});imported++;if(q.answer_source==='ai_suggested')needsReview++;
+        const questions=await extractFully(chunks[c]);
+        for(const q of questions){
+          if(!q||typeof q.question!=='string'||!Array.isArray(q.options)||q.options.length!==4||!Number.isInteger(Number(q.answer))||Number(q.answer)<0||Number(q.answer)>3||q.options.some(x=>typeof x!=='string'||!x.trim())){invalid++;continue;}
+          const added=await cloudRequest('admin_add_question',{exam_id:examId,question_text:q.question,options:q.options,correct_option:Number(q.answer),difficulty:['easy','medium','hard'].includes(q.difficulty)?q.difficulty:'medium',explanation:String(q.explanation||'')+(q.answer_source==='ai_suggested'?' [إجابة مقترحة بواسطة الذكاء الاصطناعي — تتطلب مراجعة علمية]':'')});
+          if(added.duplicate)duplicates++;else{imported++;if(q.answer_source==='ai_suggested')needsReview++;}
         }
       }
-      progress.textContent='اكتمل الاستخراج: أُضيف '+imported+' سؤالاً إلى قائمة المراجعة. منها '+needsReview+' إجابة مقترحة بالذكاء الاصطناعي. راجع كل سؤال واعتمده يدوياً قبل النشر.';professionalMessage('تم استيراد الأسئلة كمسودات للمراجعة فقط.','success');
+      progress.textContent='اكتمل الاستخراج: أُضيف '+imported+' سؤالاً جديداً، وتُجاوز '+duplicates+' سؤالاً مكرراً، واستُبعد '+invalid+' سؤالاً غير مكتمل، عبر '+chunks.length+' أجزاء. منها '+needsReview+' إجابة مقترحة بالذكاء الاصطناعي. راجع كل سؤال واعتمده يدوياً قبل النشر.';professionalMessage('اكتمل الاستيراد مع تجاوز الأسئلة المكررة. الأسئلة الجديدة بانتظار المراجعة فقط.','success');
       const select=document.getElementById('profReviewExamSelect');if(select){select.value=examId;document.getElementById('profLoadQuestions')?.click();}
     }catch(err){progress.textContent='';professionalMessage(err.message||'تعذر استيراد الملف.','error');}finally{submit.disabled=false;}
   };
