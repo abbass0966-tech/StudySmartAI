@@ -513,6 +513,8 @@ body:has(#studentAppShell:not([hidden])) > header {
 .release-center-card h3{color:#1558ad;margin:4px 0 9px}
 .release-history-item{padding:9px 0;border-bottom:1px solid #e7edf5}
 .release-history-item:last-child{border-bottom:0}
+
+.prof-exam-wrap{display:grid;gap:14px}.prof-card{background:#fff;border:1px solid #dce8f6;border-radius:16px;padding:16px;box-shadow:0 5px 18px rgba(24,75,130,.06)}.prof-card h3{margin:0 0 10px;color:#174f91}.prof-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}.prof-field{display:grid;gap:6px;margin:9px 0}.prof-field label{font-weight:700;font-size:13px}.prof-field input,.prof-field select,.prof-field textarea{width:100%;box-sizing:border-box;border:1px solid #cbd9e9;border-radius:10px;padding:10px;font:inherit;background:#fff}.prof-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.prof-list{display:grid;gap:9px;margin-top:12px}.prof-item{border:1px solid #e1eaf5;border-radius:12px;padding:12px;background:#fbfdff}.prof-item h4{margin:0 0 6px}.prof-muted{font-size:12px;color:#64748b}.prof-question{padding:14px;border:1px solid #dce8f6;border-radius:14px;margin:12px 0;background:#fff}.prof-option{display:flex;gap:8px;align-items:flex-start;padding:9px;border:1px solid #e3ebf5;border-radius:9px;margin:7px 0;cursor:pointer}.prof-option input{margin-top:4px}.prof-timer{font-size:20px;font-weight:800;color:#b45309;position:sticky;top:8px;background:#fff7ed;border:1px solid #fed7aa;padding:10px;border-radius:12px;z-index:2}.prof-badge{display:inline-block;padding:4px 8px;border-radius:20px;background:#eaf3ff;color:#1756a2;font-size:11px;font-weight:700}.prof-danger{color:#b91c1c}.prof-success{color:#15803d}@media(max-width:600px){.prof-card{padding:12px}}
 </style></head><body>
 <header><h1>Study Smart AI</h1><p>مساعدك الدراسي الذكي — ارفع محاضرتك، افهمها، واختبر نفسك</p></header>
 <main>
@@ -2279,6 +2281,7 @@ if (logoutSection) logoutSection.remove();
 ['settings','الإعدادات'],
 ['medicalAssistant','المساعد الطبي والصيدلاني'],
 ['clinicalCases','الحالات السريرية'],
+['professionalExams','الامتحانات المهنية'],
 ['more','المزيد']
 ];
 
@@ -2341,6 +2344,7 @@ const features = [
   ['lectures','📚','محاضراتي','feature-purple'],
   ['medicalAssistant','🩺','المساعد الطبي','feature-green'],
   ['clinicalCases','🩺','الحالات السريرية','feature-orange'],
+  ['professionalExams','🎓','الامتحانات المهنية','feature-blue'],
   ['summary','🧠','الذكاء الاصطناعي','feature-green'],
   ['createExam','📝','الاختبارات','feature-orange'],
   ['history','📊','تقارير الأداء','feature-blue']
@@ -2647,6 +2651,7 @@ moreMenu.className = 'dashboard-shortcuts';
 [
 ['medicalAssistant','🩺 المساعد الطبي والصيدلاني'],
 ['clinicalCases','🩺 الحالات السريرية'],
+['professionalExams','🎓 الامتحانات المهنية'],
 ['summary','📝 تلخيص المحاضرات'],
 ['explain','💡 شرح المحاضرات'],
 ['createExam','✍️ إنشاء امتحان'],
@@ -2975,6 +2980,143 @@ function renderClinicalHistory(){
   });
 }
 
+let professionalExamLoaded = false;
+let professionalExamSpecialties = [];
+let professionalExamList = [];
+let professionalActiveAttempt = null;
+let professionalTimerHandle = null;
+let professionalTimeLeft = 0;
+let professionalAnswers = {};
+
+function professionalEscape(value){
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+}
+function professionalMessage(text, kind='info'){
+  const box=document.getElementById('profMessage');
+  if(!box) return;
+  box.className='small '+(kind==='error'?'prof-danger':kind==='success'?'prof-success':'');
+  box.textContent=text;
+}
+async function loadProfessionalExamsPage(force=false){
+  const root=studentPages.professionalExams;
+  if(!root) return;
+  if(professionalExamLoaded && !force) return;
+  root.querySelector('.prof-exam-wrap')?.remove();
+  const wrap=document.createElement('div');wrap.className='prof-exam-wrap';
+  wrap.innerHTML='<div class="prof-card"><p>جاري تحميل التخصصات والاختبارات المهنية...</p></div>';
+  root.append(wrap);
+  try{
+    const [sp,ex]=await Promise.all([
+      cloudRequest('student_list_specialties'),
+      cloudRequest('student_list_exams')
+    ]);
+    professionalExamSpecialties=Array.isArray(sp.specialties)?sp.specialties:[];
+    professionalExamList=Array.isArray(ex.exams)?ex.exams:[];
+    renderProfessionalExamHome();
+    professionalExamLoaded=true;
+    if(currentStudent?.role==='admin') await loadProfessionalAdminData();
+  }catch(error){
+    wrap.innerHTML='<div class="prof-card"><p class="prof-danger">تعذر تحميل الامتحانات المهنية: '+professionalEscape(error.message)+'</p><button type="button" class="secondary" id="profRetryLoad">إعادة المحاولة</button></div>';
+    wrap.querySelector('#profRetryLoad').onclick=()=>loadProfessionalExamsPage(true);
+  }
+}
+function renderProfessionalExamHome(){
+  const root=studentPages.professionalExams; if(!root)return;
+  const wrap=root.querySelector('.prof-exam-wrap')||document.createElement('div');wrap.className='prof-exam-wrap';wrap.innerHTML='';
+  const intro=document.createElement('div');intro.className='prof-card';
+  intro.innerHTML='<h3>🎓 بنك الامتحانات المهنية</h3><p class="small">اختبارات مهنية حسب التخصص، مع توقيت وتصحيح آلي وسجل للمحاولات ومراجعة الإجابات بعد التسليم.</p><div id="profMessage" class="small" aria-live="polite"></div>';
+  wrap.append(intro);
+  const selectCard=document.createElement('div');selectCard.className='prof-card';
+  selectCard.innerHTML='<div class="prof-grid"><div class="prof-field"><label for="profSpecialtyFilter">التخصص</label><select id="profSpecialtyFilter"><option value="">كل التخصصات</option>'+professionalExamSpecialties.map(x=>'<option value="'+professionalEscape(x.id)+'">'+professionalEscape(x.name_ar)+'</option>').join('')+'</select></div><div class="prof-field"><label>&nbsp;</label><button type="button" class="primary" id="profRefreshExams">تحديث الاختبارات</button></div></div><div id="profExamCards" class="prof-list"></div>';
+  wrap.append(selectCard);
+  const history=document.createElement('div');history.className='prof-card';history.innerHTML='<h3>📋 سجل محاولاتي</h3><div class="prof-actions"><button type="button" class="secondary" id="profLoadHistory">عرض السجل</button></div><div id="profHistoryList" class="prof-list"></div>';
+  wrap.append(history);
+  if(currentStudent?.role==='admin'){
+    const admin=document.createElement('div');admin.className='prof-card';admin.id='profAdminPanel';
+    admin.innerHTML='<h3>🛠️ إدارة بنك الامتحانات — مدير النظام</h3><p class="small">إنشاء التخصصات والاختبارات والأسئلة، ثم مراجعة الأسئلة واعتمادها قبل نشر الاختبار.</p><div class="prof-grid"><form id="profAddSpecialty"><h4>إضافة تخصص</h4><div class="prof-field"><label>اسم التخصص بالعربية</label><input name="name_ar" required maxlength="100"></div><div class="prof-field"><label>الاسم بالإنجليزية (اختياري)</label><input name="name_en" maxlength="100"></div><div class="prof-field"><label>معرّف مختصر بالإنجليزية</label><input name="slug" required pattern="[a-z0-9-]{2,60}" placeholder="nursing"></div><div class="prof-field"><label>ترتيب العرض</label><input name="sort_order" type="number" min="0" max="1000" value="0"></div><button class="primary" type="submit">إضافة التخصص</button></form><form id="profAddExam"><h4>إنشاء اختبار مهني</h4><div class="prof-field"><label>التخصص</label><select name="specialty_id" required><option value="">اختر التخصص</option>'+professionalExamSpecialties.map(x=>'<option value="'+professionalEscape(x.id)+'">'+professionalEscape(x.name_ar)+'</option>').join('')+'</select></div><div class="prof-field"><label>عنوان الاختبار</label><input name="title" required minlength="3" maxlength="200"></div><div class="prof-field"><label>الوصف</label><textarea name="description" rows="2"></textarea></div><div class="prof-grid"><div class="prof-field"><label>المدة بالدقائق</label><input name="duration_minutes" type="number" min="5" max="300" value="120" required></div><div class="prof-field"><label>عدد الأسئلة</label><input name="question_count" type="number" min="1" max="300" value="100" required></div></div><button class="primary" type="submit">إنشاء الاختبار</button></form></div><hr><form id="profAddQuestion"><h4>إضافة سؤال إلى بنك الأسئلة</h4><div class="prof-field"><label>الاختبار</label><select name="exam_id" id="profAdminExamSelect" required><option value="">اختر الاختبار</option></select></div><div class="prof-field"><label>نص السؤال</label><textarea name="question_text" rows="3" required minlength="5" maxlength="5000"></textarea></div><div class="prof-grid">'+[0,1,2,3].map(i=>'<div class="prof-field"><label>الخيار '+(i+1)+'</label><input name="option'+i+'" required maxlength="1000"></div>').join('')+'</div><div class="prof-grid"><div class="prof-field"><label>الإجابة الصحيحة</label><select name="correct_option"><option value="0">الخيار الأول</option><option value="1">الخيار الثاني</option><option value="2">الخيار الثالث</option><option value="3">الخيار الرابع</option></select></div><div class="prof-field"><label>الصعوبة</label><select name="difficulty"><option value="easy">سهل</option><option value="medium" selected>متوسط</option><option value="hard">صعب</option></select></div></div><div class="prof-field"><label>تفسير الإجابة (اختياري)</label><textarea name="explanation" rows="2"></textarea></div><button class="primary" type="submit">إضافة السؤال للمراجعة</button></form><hr><div class="prof-grid"><div class="prof-field"><label>مراجعة أسئلة اختبار</label><select id="profReviewExamSelect"><option value="">اختر الاختبار</option></select></div><div class="prof-field"><label>&nbsp;</label><button type="button" class="secondary" id="profLoadQuestions">عرض الأسئلة</button></div></div><div id="profQuestionReview" class="prof-list"></div><h4>إدارة حالة الاختبارات</h4><div id="profAdminExamList" class="prof-list"></div>';
+    wrap.append(admin);
+    bindProfessionalAdminForms();
+    loadProfessionalAdminData();
+  }
+  root.querySelector('.page-heading')?.after(wrap);
+  document.getElementById('profRefreshExams').onclick=async()=>{try{const id=document.getElementById('profSpecialtyFilter').value;const r=await cloudRequest('student_list_exams',{specialty_id:id});professionalExamList=r.exams||[];renderProfessionalExamCards();}catch(e){professionalMessage(e.message,'error');}};
+  document.getElementById('profSpecialtyFilter').onchange=async()=>{try{const id=document.getElementById('profSpecialtyFilter').value;const r=await cloudRequest('student_list_exams',{specialty_id:id});professionalExamList=r.exams||[];renderProfessionalExamCards();}catch(e){professionalMessage(e.message,'error');}};
+  renderProfessionalExamCards();
+  document.getElementById('profLoadHistory').onclick=loadProfessionalHistory;
+}
+function renderProfessionalExamCards(){
+  const box=document.getElementById('profExamCards');if(!box)return;box.innerHTML='';
+  if(!professionalExamList.length){box.innerHTML='<p class="prof-muted">لا توجد اختبارات منشورة حالياً.</p>';return;}
+  professionalExamList.forEach(exam=>{const card=document.createElement('div');card.className='prof-item';card.innerHTML='<h4>'+professionalEscape(exam.title)+'</h4><p class="prof-muted">'+professionalEscape(exam.specialty_name||'')+' • '+Number(exam.question_count)+' سؤال • '+Number(exam.duration_minutes)+' دقيقة</p><p>'+professionalEscape(exam.description||'اختبار مهني تدريبي.')+'</p><button type="button" class="primary" data-prof-start="'+professionalEscape(exam.id)+'">بدء الامتحان</button>';box.append(card);});
+  box.querySelectorAll('[data-prof-start]').forEach(b=>b.onclick=()=>startProfessionalExam(b.dataset.profStart));
+}
+async function startProfessionalExam(examId){
+  if(!confirm('هل تريد بدء الامتحان؟ يبدأ احتساب الوقت فور إنشاء المحاولة.'))return;
+  try{
+    const r=await cloudRequest('student_start_exam',{exam_id:examId});
+    professionalActiveAttempt={id:r.attempt_id,exam:r.exam,questions:r.questions||[]};professionalAnswers={};
+    professionalTimeLeft=Math.max(0,Number(r.exam.duration_minutes)||0)*60;
+    renderProfessionalAttempt();
+    navigateStudentPage('professionalExams');
+    startProfessionalTimer();
+  }catch(e){professionalMessage(e.message,'error');}
+}
+function renderProfessionalAttempt(){
+  const root=studentPages.professionalExams;let wrap=root.querySelector('.prof-exam-wrap');if(!wrap){renderProfessionalExamHome();wrap=root.querySelector('.prof-exam-wrap');}
+  wrap.innerHTML='';const card=document.createElement('div');card.className='prof-card';
+  card.innerHTML='<h3>'+professionalEscape(professionalActiveAttempt.exam.title)+'</h3><div id="profTimer" class="prof-timer">الوقت المتبقي: --:--</div><p class="small">عدد الأسئلة: '+professionalActiveAttempt.questions.length+' — اختر إجابة واحدة لكل سؤال، ثم سلّم الامتحان.</p><div id="profAttemptQuestions"></div><button type="button" class="primary" id="profSubmitAttempt">تسليم الامتحان وتصحيحه</button>';
+  wrap.append(card);
+  const qbox=card.querySelector('#profAttemptQuestions');
+  professionalActiveAttempt.questions.forEach((q,i)=>{const item=document.createElement('div');item.className='prof-question';item.innerHTML='<h4>السؤال '+(i+1)+' من '+professionalActiveAttempt.questions.length+'</h4><p>'+professionalEscape(q.question_text)+'</p>'+q.options.map((op,j)=>'<label class="prof-option"><input type="radio" name="profq_'+professionalEscape(q.id)+'" value="'+j+'"> <span>'+professionalEscape(op)+'</span></label>').join('');qbox.append(item);item.querySelectorAll('input').forEach(input=>input.onchange=()=>{professionalAnswers[q.id]=Number(input.value);});});
+  card.querySelector('#profSubmitAttempt').onclick=()=>submitProfessionalExam(false);
+}
+function startProfessionalTimer(){
+  clearInterval(professionalTimerHandle);updateProfessionalTimer();
+  professionalTimerHandle=setInterval(()=>{professionalTimeLeft--;updateProfessionalTimer();if(professionalTimeLeft<=0){clearInterval(professionalTimerHandle);submitProfessionalExam(true);}},1000);
+}
+function updateProfessionalTimer(){const el=document.getElementById('profTimer');if(!el)return;const m=Math.floor(Math.max(0,professionalTimeLeft)/60),sec=Math.max(0,professionalTimeLeft)%60;el.textContent='الوقت المتبقي: '+String(m).padStart(2,'0')+':'+String(sec).padStart(2,'0');}
+async function submitProfessionalExam(expired){
+  if(!professionalActiveAttempt)return;
+  const btn=document.getElementById('profSubmitAttempt');if(btn)btn.disabled=true;
+  if(!expired&&!confirm('تأكيد تسليم الامتحان؟ لن تتمكن من تعديل الإجابات بعد التسليم.')){if(btn)btn.disabled=false;return;}
+  clearInterval(professionalTimerHandle);
+  try{
+    const answers=Object.entries(professionalAnswers).map(([question_id,selected_option])=>({question_id,selected_option}));
+    const r=await cloudRequest('student_submit_exam',{attempt_id:professionalActiveAttempt.id,answers});
+    professionalActiveAttempt=null;professionalAnswers={};
+    renderProfessionalResult(r.result,r.message||'تم التسليم.');
+  }catch(e){if(btn)btn.disabled=false;professionalMessage(e.message,'error');}
+}
+function renderProfessionalResult(result,message){
+  const root=studentPages.professionalExams;const wrap=root.querySelector('.prof-exam-wrap');wrap.innerHTML='';const card=document.createElement('div');card.className='prof-card';
+  card.innerHTML='<h3>نتيجة الامتحان المهني</h3><p>'+professionalEscape(message)+'</p><div class="prof-grid"><div class="prof-item"><strong>'+Number(result?.correct_answers||0)+' / '+Number(result?.total_questions||0)+'</strong><p class="prof-muted">الإجابات الصحيحة</p></div><div class="prof-item"><strong>'+Number(result?.percentage||0)+'%</strong><p class="prof-muted">النسبة المئوية</p></div><div class="prof-item"><strong>'+Number(result?.unanswered||0)+'</strong><p class="prof-muted">أسئلة بلا إجابة</p></div></div><div class="prof-actions"><button type="button" class="primary" id="profResultHistory">سجل المحاولات</button><button type="button" class="secondary" id="profBackExams">العودة للاختبارات</button></div>';
+  wrap.append(card);card.querySelector('#profResultHistory').onclick=()=>{renderProfessionalExamHome();loadProfessionalHistory();};card.querySelector('#profBackExams').onclick=()=>loadProfessionalExamsPage(true);
+}
+async function loadProfessionalHistory(){
+  const box=document.getElementById('profHistoryList');if(!box)return;box.textContent='جاري تحميل السجل...';
+  try{const r=await cloudRequest('student_exam_history');box.innerHTML='';const rows=r.history||[];if(!rows.length){box.textContent='لا توجد محاولات مسجلة بعد.';return;}rows.forEach(x=>{const item=document.createElement('div');item.className='prof-item';item.innerHTML='<h4>'+professionalEscape(x.exam_title)+'</h4><p class="prof-muted">'+professionalEscape(x.started_at||'')+' • '+professionalEscape(x.status||'')+' • '+Number(x.score||0)+'/'+Number(x.total_questions||0)+' ('+Number(x.percentage||0)+'%)</p><button type="button" class="secondary" data-prof-review="'+professionalEscape(x.attempt_id)+'">مراجعة الإجابات</button>';box.append(item);});box.querySelectorAll('[data-prof-review]').forEach(b=>b.onclick=()=>reviewProfessionalAttempt(b.dataset.profReview));}catch(e){box.textContent=e.message;}
+}
+async function reviewProfessionalAttempt(attemptId){
+  const box=document.getElementById('profHistoryList');if(box)box.textContent='جاري تحميل المراجعة...';
+  try{const r=await cloudRequest('student_exam_review',{attempt_id:attemptId});if(!box)return;box.innerHTML='<h4>'+professionalEscape(r.exam?.title||'مراجعة الامتحان')+'</h4><p class="prof-muted">النتيجة: '+Number(r.exam?.score||0)+' / '+Number(r.exam?.total_questions||0)+'</p>';
+    (r.review||[]).forEach((q,i)=>{const item=document.createElement('div');item.className='prof-question';const selected=q.selected_option===null?'لم تتم الإجابة':(q.options[q.selected_option]||'');const correct=q.options[q.correct_option]||'';item.innerHTML='<h4>السؤال '+(i+1)+': '+professionalEscape(q.question_text)+'</h4><p>إجابتك: '+professionalEscape(selected)+'</p><p class="prof-success">الإجابة الصحيحة: '+professionalEscape(correct)+'</p><p class="small">'+professionalEscape(q.explanation||'')+'</p>';box.append(item);});
+  }catch(e){if(box)box.textContent=e.message;}
+}
+async function loadProfessionalAdminData(){
+  if(currentStudent?.role!=='admin')return;
+  try{
+    const r=await cloudRequest('admin_list_exams');const exams=r.exams||[];
+    ['profAdminExamSelect','profReviewExamSelect'].forEach(id=>{const sel=document.getElementById(id);if(sel){sel.innerHTML='<option value="">اختر الاختبار</option>'+exams.map(x=>'<option value="'+professionalEscape(x.id)+'">'+professionalEscape(x.title)+' — '+professionalEscape(x.status)+'</option>').join('');}});
+    const box=document.getElementById('profAdminExamList');if(box){box.innerHTML='';exams.forEach(x=>{const row=document.createElement('div');row.className='prof-item';row.innerHTML='<strong>'+professionalEscape(x.title)+'</strong><p class="prof-muted">'+professionalEscape(x.specialty_name||'')+' • '+Number(x.question_count)+' سؤال • الحالة: '+professionalEscape(x.status)+'</p><div class="prof-actions"><button type="button" class="secondary" data-prof-status="draft" data-prof-id="'+professionalEscape(x.id)+'">مسودة</button><button type="button" class="primary" data-prof-status="published" data-prof-id="'+professionalEscape(x.id)+'">نشر</button><button type="button" class="secondary" data-prof-status="archived" data-prof-id="'+professionalEscape(x.id)+'">أرشفة</button></div>';box.append(row);});box.querySelectorAll('[data-prof-status]').forEach(b=>b.onclick=async()=>{try{const out=await cloudRequest('admin_update_exam_status',{exam_id:b.dataset.profId,status:b.dataset.profStatus});professionalMessage(out.message||'تم تحديث حالة الاختبار.','success');await loadProfessionalAdminData();}catch(e){professionalMessage(e.message,'error');}});}
+  }catch(e){professionalMessage(e.message,'error');}
+}
+function bindProfessionalAdminForms(){
+  const specialty=document.getElementById('profAddSpecialty');if(specialty)specialty.onsubmit=async e=>{e.preventDefault();const f=new FormData(specialty);try{const r=await cloudRequest('admin_create_specialty',{name_ar:f.get('name_ar'),name_en:f.get('name_en'),slug:f.get('slug'),sort_order:Number(f.get('sort_order')||0)});professionalMessage(r.message||'تمت إضافة التخصص.','success');professionalExamLoaded=false;await loadProfessionalExamsPage(true);}catch(err){professionalMessage(err.message,'error');}};
+  const exam=document.getElementById('profAddExam');if(exam)exam.onsubmit=async e=>{e.preventDefault();const f=new FormData(exam);try{const r=await cloudRequest('admin_create_exam',{specialty_id:f.get('specialty_id'),title:f.get('title'),description:f.get('description'),duration_minutes:Number(f.get('duration_minutes')),question_count:Number(f.get('question_count'))});professionalMessage('تم إنشاء الاختبار. معرّف الاختبار: '+r.exam_id,'success');exam.reset();await loadProfessionalAdminData();}catch(err){professionalMessage(err.message,'error');}};
+  const question=document.getElementById('profAddQuestion');if(question)question.onsubmit=async e=>{e.preventDefault();const f=new FormData(question);try{const r=await cloudRequest('admin_add_question',{exam_id:f.get('exam_id'),question_text:f.get('question_text'),options:[0,1,2,3].map(i=>f.get('option'+i)),correct_option:Number(f.get('correct_option')),difficulty:f.get('difficulty'),explanation:f.get('explanation')});professionalMessage(r.message||'تمت إضافة السؤال للمراجعة.','success');question.reset();}catch(err){professionalMessage(err.message,'error');}};
+  const load=document.getElementById('profLoadQuestions');if(load)load.onclick=async()=>{const examId=document.getElementById('profReviewExamSelect').value;const box=document.getElementById('profQuestionReview');if(!examId){professionalMessage('اختر الاختبار أولاً.','error');return;}box.textContent='جاري تحميل الأسئلة...';try{const r=await cloudRequest('admin_list_questions',{exam_id:examId});box.innerHTML='';(r.questions||[]).forEach((q,i)=>{const row=document.createElement('div');row.className='prof-item';row.innerHTML='<strong>س'+(i+1)+': '+professionalEscape(q.question_text)+'</strong><p class="prof-muted">الحالة: '+professionalEscape(q.verification_status)+' • الإجابة: '+professionalEscape(q.options[q.correct_option]||'')+'</p><div class="prof-actions"><button class="primary" data-prof-q="'+professionalEscape(q.id)+'" data-prof-qstatus="approved">اعتماد</button><button class="secondary" data-prof-q="'+professionalEscape(q.id)+'" data-prof-qstatus="rejected">رفض</button><button class="secondary" data-prof-q="'+professionalEscape(q.id)+'" data-prof-qstatus="pending_review">إرجاع للمراجعة</button></div>';box.append(row);});box.querySelectorAll('[data-prof-q]').forEach(b=>b.onclick=async()=>{try{await cloudRequest('admin_update_question_status',{question_id:b.dataset.profQ,status:b.dataset.profQstatus});b.closest('.prof-item').querySelector('.prof-muted').textContent='تم تحديث حالة السؤال إلى: '+b.dataset.profQstatus;professionalMessage('تم تحديث حالة السؤال.','success');}catch(err){professionalMessage(err.message,'error');}});if(!(r.questions||[]).length)box.textContent='لا توجد أسئلة لهذا الاختبار.';}catch(err){box.textContent=err.message;}};
+}
+
 function navigateStudentPage(pageName) {
   if (!appLayoutReady) buildStudentLayout();
   if (!studentPages[pageName]) pageName = 'home';
@@ -2984,7 +3126,7 @@ function navigateStudentPage(pageName) {
   studentPageButtons[key].classList.toggle(
     'active',
     key === pageName ||
-    (key === 'more' && ['summary','explain','createExam','comprehensive','history','settings','medicalAssistant','clinicalCases'].includes(pageName))
+    (key === 'more' && ['summary','explain','createExam','comprehensive','history','settings','medicalAssistant','clinicalCases','professionalExams'].includes(pageName))
   );
 }
   });
@@ -3015,6 +3157,7 @@ function navigateStudentPage(pageName) {
     slot.append(examPanel);
   }
   window.scrollTo({top:0,behavior:'smooth'});
+  if (pageName === 'professionalExams') loadProfessionalExamsPage();
 }
 
 function updateStudentProfile() {
