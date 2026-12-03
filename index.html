@@ -2983,6 +2983,7 @@ function renderClinicalHistory(){
 let professionalExamLoaded = false;
 let professionalExamSpecialties = [];
 let professionalExamList = [];
+let professionalSelectedSpecialtyId = "";
 let professionalActiveAttempt = null;
 let professionalTimerHandle = null;
 let professionalTimeLeft = 0;
@@ -3006,12 +3007,10 @@ async function loadProfessionalExamsPage(force=false){
   wrap.innerHTML='<div class="prof-card"><p>جاري تحميل التخصصات والاختبارات المهنية...</p></div>';
   root.append(wrap);
   try{
-    const [sp,ex]=await Promise.all([
-      cloudRequest('student_list_specialties'),
-      cloudRequest('student_list_exams')
-    ]);
+    const sp=await cloudRequest('student_list_specialties');
     professionalExamSpecialties=Array.isArray(sp.specialties)?sp.specialties:[];
-    professionalExamList=Array.isArray(ex.exams)?ex.exams:[];
+    professionalExamList=[];
+    professionalSelectedSpecialtyId='';
     renderProfessionalExamHome();
     professionalExamLoaded=true;
     if(currentStudent?.role==='admin') await loadProfessionalAdminData();
@@ -3022,12 +3021,13 @@ async function loadProfessionalExamsPage(force=false){
 }
 function renderProfessionalExamHome(){
   const root=studentPages.professionalExams; if(!root)return;
-  const wrap=root.querySelector('.prof-exam-wrap')||document.createElement('div');wrap.className='prof-exam-wrap';wrap.innerHTML='';
+  const wrap=root.querySelector('.prof-exam-wrap')||document.createElement('div');
+  wrap.className='prof-exam-wrap';wrap.innerHTML='';
   const intro=document.createElement('div');intro.className='prof-card';
-  intro.innerHTML='<h3>🎓 بنك الامتحانات المهنية</h3><p class="small">اختبارات مهنية حسب التخصص، مع توقيت وتصحيح آلي وسجل للمحاولات ومراجعة الإجابات بعد التسليم.</p><div id="profMessage" class="small" aria-live="polite"></div>';
+  intro.innerHTML='<h3>🎓 بنك الامتحانات المهنية</h3><p class="small">اختر تخصصك أولاً لعرض الامتحانات المتاحة داخله، بما فيها الامتحان الشامل.</p><div id="profMessage" class="small" aria-live="polite"></div>';
   wrap.append(intro);
   const selectCard=document.createElement('div');selectCard.className='prof-card';
-  selectCard.innerHTML='<div class="prof-grid"><div class="prof-field"><label for="profSpecialtyFilter">التخصص</label><select id="profSpecialtyFilter"><option value="">كل التخصصات</option>'+professionalExamSpecialties.map(x=>'<option value="'+professionalEscape(x.id)+'">'+professionalEscape(x.name_ar)+'</option>').join('')+'</select></div><div class="prof-field"><label>&nbsp;</label><button type="button" class="primary" id="profRefreshExams">تحديث الاختبارات</button></div></div><div id="profExamCards" class="prof-list"></div>';
+  selectCard.innerHTML='<button type="button" class="primary" id="profShowSpecialties" style="width:100%;min-height:58px">🎓 التخصصات المهنية</button><div id="profSpecialtyChoices" class="prof-list" hidden></div><div id="profSelectedSpecialty" class="prof-actions" hidden><button type="button" class="secondary" id="profBackSpecialties">← الرجوع للتخصصات</button><h3 id="profSelectedSpecialtyName"></h3></div><div id="profExamCards" class="prof-list"></div>';
   wrap.append(selectCard);
   const history=document.createElement('div');history.className='prof-card';history.innerHTML='<h3>📋 سجل محاولاتي</h3><div class="prof-actions"><button type="button" class="secondary" id="profLoadHistory">عرض السجل</button></div><div id="profHistoryList" class="prof-list"></div>';
   wrap.append(history);
@@ -3039,14 +3039,52 @@ function renderProfessionalExamHome(){
     loadProfessionalAdminData();
   }
   root.querySelector('.page-heading')?.after(wrap);
-  document.getElementById('profRefreshExams').onclick=async()=>{try{const id=document.getElementById('profSpecialtyFilter').value;const r=await cloudRequest('student_list_exams',{specialty_id:id});professionalExamList=r.exams||[];renderProfessionalExamCards();}catch(e){professionalMessage(e.message,'error');}};
-  document.getElementById('profSpecialtyFilter').onchange=async()=>{try{const id=document.getElementById('profSpecialtyFilter').value;const r=await cloudRequest('student_list_exams',{specialty_id:id});professionalExamList=r.exams||[];renderProfessionalExamCards();}catch(e){professionalMessage(e.message,'error');}};
-  renderProfessionalExamCards();
+  const choices=document.getElementById('profSpecialtyChoices');
+  document.getElementById('profShowSpecialties').onclick=()=>{
+    choices.hidden=!choices.hidden;
+    if(choices.hidden)return;
+    choices.innerHTML='';
+    if(!professionalExamSpecialties.length){choices.innerHTML='<p class="prof-muted">لا توجد تخصصات مهنية متاحة حالياً.</p>';return;}
+    professionalExamSpecialties.forEach(specialty=>{
+      const button=document.createElement('button');
+      button.type='button';button.className='prof-item';
+      button.style='width:100%;text-align:right;cursor:pointer';
+      button.innerHTML='<h4>'+professionalEscape(specialty.name_ar)+'</h4><p class="prof-muted">اضغط لعرض امتحانات التخصص</p>';
+      button.onclick=()=>loadProfessionalExamsForSpecialty(specialty.id,specialty.name_ar);
+      choices.append(button);
+    });
+  };
+  document.getElementById('profBackSpecialties').onclick=()=>{
+    professionalSelectedSpecialtyId='';professionalExamList=[];
+    document.getElementById('profSelectedSpecialty').hidden=true;
+    document.getElementById('profShowSpecialties').hidden=false;
+    choices.hidden=true;choices.innerHTML='';
+    document.getElementById('profExamCards').innerHTML='';
+  };
   document.getElementById('profLoadHistory').onclick=loadProfessionalHistory;
+}
+async function loadProfessionalExamsForSpecialty(specialtyId,specialtyName){
+  const choices=document.getElementById('profSpecialtyChoices');
+  const selected=document.getElementById('profSelectedSpecialty');
+  const box=document.getElementById('profExamCards');
+  if(!specialtyId||!box)return;
+  professionalSelectedSpecialtyId=specialtyId;
+  choices.hidden=true;
+  document.getElementById('profShowSpecialties').hidden=true;
+  selected.hidden=false;
+  document.getElementById('profSelectedSpecialtyName').textContent=specialtyName;
+  box.innerHTML='<p class="prof-muted">جاري تحميل امتحانات '+professionalEscape(specialtyName)+'...</p>';
+  try{
+    const result=await cloudRequest('student_list_exams',{specialty_id:specialtyId});
+    professionalExamList=Array.isArray(result.exams)?result.exams:[];
+    renderProfessionalExamCards();
+  }catch(error){
+    box.innerHTML='<p class="prof-danger">تعذر تحميل الامتحانات: '+professionalEscape(error.message)+'</p>';
+  }
 }
 function renderProfessionalExamCards(){
   const box=document.getElementById('profExamCards');if(!box)return;box.innerHTML='';
-  if(!professionalExamList.length){box.innerHTML='<p class="prof-muted">لا توجد اختبارات منشورة حالياً.</p>';return;}
+  if(!professionalExamList.length){box.innerHTML='<p class="prof-muted">لا توجد امتحانات منشورة داخل هذا التخصص حالياً.</p>';return;}
   professionalExamList.forEach(exam=>{const card=document.createElement('div');card.className='prof-item';card.innerHTML='<h4>'+professionalEscape(exam.title)+'</h4><p class="prof-muted">'+(exam.exam_type==='comprehensive'?'امتحان شامل ذكي':'اختبار تخصصي')+' • '+professionalEscape(exam.specialty_name||'')+' • '+Number(exam.question_count)+' سؤال • '+Number(exam.duration_minutes)+' دقيقة</p><p>'+professionalEscape(exam.description||'اختبار مهني تدريبي.')+'</p><button type="button" class="primary" data-prof-start="'+professionalEscape(exam.id)+'">بدء الامتحان</button>';box.append(card);});
   box.querySelectorAll('[data-prof-start]').forEach(b=>b.onclick=()=>startProfessionalExam(b.dataset.profStart));
 }
