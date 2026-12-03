@@ -3158,38 +3158,51 @@ function bindProfessionalAdminForms(){
         pageGroup.push(pageText);groupLength+=pageText.length+2;
       }
       if(pageGroup.length)chunks.push(pageGroup.join('\n\n'));
-      // استخرج أرقام الأسئلة من النص الأصلي، ثم اجمع كل الأجزاء قبل حفظ أي سؤال.
-      const sourceNumberSet=new Set();
-      for(const page of nonEmptyPages){
-        const body=page.replace(/^\[SOURCE_PAGE:[^\]]+\]\s*/,'');
-        const re=/(?:^|\s)(\d{1,3})\s*[\/.)-]\s*(?=[A-Za-z])/g;let m;
-        while((m=re.exec(body))!==null){const n=Number(m[1]);if(n>0&&n<=500)sourceNumberSet.add(n);}
-      }
-      const expectedNumbers=[...sourceNumberSet].sort((a,b)=>a-b);
-      if(!expectedNumbers.length||expectedNumbers[0]!==1)throw new Error('تعذر تحديد ترقيم الأسئلة الأصلي بثقة. لم يتم حفظ أي سؤال.');
-      const expectedCount=expectedNumbers.length;
-      const extractedByNumber=new Map();let invalid=0,emptyParts=0,ambiguousNumbers=[];
+      // لا نفرض اكتمال الترقيم: نحفظ كل سؤال مستخرج بوضوح، ونرسل مجهول الرقم للمراجعة.
+      const normalizeImportText=value=>String(value||'').normalize('NFKC').toLowerCase()
+        .replace(/[\u064B-\u065F\u0670]/g,'').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ـ/g,'')
+        .replace(/[^\p{L}\p{N}]+/gu,'');
+      const extracted=[];const seenInFile=new Set();let invalid=0,unverifiable=0,unnumbered=0,duplicates=0;
       for(let c=0;c<chunks.length;c++){
-        progress.textContent='تحليل الجزء '+(c+1)+' من '+chunks.length+' باستخدام Gemini... (لم يتم الحفظ بعد)';
+        progress.textContent='تحليل الجزء '+(c+1)+' من '+chunks.length+' باستخدام Gemini...';
         const response=await cloudRequest('professional_extract_questions',{text:chunks[c],language:'العربية',track:currentStudent?.track||'nursing'});
-        let parsed;try{const raw=String(response.result||'').replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,'').trim();parsed=JSON.parse(raw);}catch(_){throw new Error('لم يرجع الذكاء الاصطناعي JSON صالحاً في الجزء '+(c+1)+'. لم يتم حفظ أي سؤال من هذه العملية.');}
-        const questions=Array.isArray(parsed.questions)?parsed.questions:[];if(!questions.length)emptyParts++;
+        let parsed;try{const raw=String(response.result||'').replace(/^```(?:json)?\s*/i,'').replace(/```\s*$/,'').trim();parsed=JSON.parse(raw);}catch(_){throw new Error('لم يرجع الذكاء الاصطناعي بيانات صالحة في الجزء '+(c+1)+'. لم يتم حفظ هذا الجزء.');}
+        const questions=Array.isArray(parsed.questions)?parsed.questions:[];
+        const sourceNorm=normalizeImportText(chunks[c]);
         for(const q of questions){
-          if(!q||!Number.isInteger(Number(q.source_question_number))||Number(q.source_question_number)<1||typeof q.question!=='string'||!q.question.trim()||!Array.isArray(q.options)||![4,5].includes(q.options.length)||!Number.isInteger(Number(q.answer))||Number(q.answer)<0||Number(q.answer)>=q.options.length||q.options.some(x=>typeof x!=='string'||!x.trim())){invalid++;continue;}
-          const number=Number(q.source_question_number);const prior=extractedByNumber.get(number);
-          if(prior){const norm=x=>String(x).toLowerCase().replace(/[^\p{L}\p{N}]+/gu,'');if(norm(prior.question)!==norm(q.question))ambiguousNumbers.push(number);continue;}
-          extractedByNumber.set(number,q);
+          if(!q||typeof q.question!=='string'||q.question.trim().length<5||!Array.isArray(q.options)||![4,5].includes(q.options.length)||q.options.some(x=>typeof x!=='string'||!x.trim())||!Number.isInteger(Number(q.answer))||Number(q.answer)<0||Number(q.answer)>=q.options.length){invalid++;continue;}
+          // لا نحفظ سؤالاً إلا إذا أعاد Gemini اقتباساً حرفياً يمكن العثور عليه في نص المصدر.
+          const quoteNorm=normalizeImportText(q.source_quote||'');
+          const questionNorm=normalizeImportText(q.question);
+          const quoteContainsQuestion=Boolean(questionNorm)&&quoteNorm.includes(questionNorm);
+          const quoteContainsAllOptions=q.options.every(option=>{const optionNorm=normalizeImportText(option);return optionNorm.length>0&&quoteNorm.includes(optionNorm);});
+          if(!quoteNorm||quoteNorm.length<20||!sourceNorm.includes(quoteNorm)||!quoteContainsQuestion||!quoteContainsAllOptions){unverifiable++;continue;}
+          const number=Number.isInteger(Number(q.source_question_number))&&Number(q.source_question_number)>0?Number(q.source_question_number):null;
+          if(!number)unnumbered++;
+          const fingerprint=normalizeImportText(q.question);
+          if(!fingerprint||seenInFile.has(fingerprint)){duplicates++;continue;}
+          seenInFile.add(fingerprint);
+          extracted.push({...q,source_question_number:number,source_chunk:c+1});
         }
       }
-      const missing=expectedNumbers.filter(n=>!extractedByNumber.has(n));
-      const extra=[...extractedByNumber.keys()].filter(n=>!sourceNumberSet.has(n));
-      if(missing.length||extra.length||ambiguousNumbers.length||invalid||extractedByNumber.size!==expectedCount){
-        progress.textContent='توقّف الحفظ لحماية بنك الأسئلة. المتوقع من المصدر: '+expectedCount+'؛ المستخرج بأرقام أصلية فريدة: '+extractedByNumber.size+'؛ الناقص: '+(missing.join(', ')||'لا يوجد')+'؛ أرقام متعارضة: '+([...new Set(ambiguousNumbers)].join(', ')||'لا يوجد')+'؛ أسئلة غير صالحة/بلا رقم: '+invalid+'. لم يُحفظ أي سؤال من هذه العملية.';
-        professionalMessage('لم تتطابق أعداد الأسئلة مع المصدر؛ أوقفنا الحفظ بدلاً من إضافة أسئلة ناقصة أو زائدة.','error');return;
+      if(!extracted.length){
+        progress.textContent='لم يتم حفظ أي سؤال؛ لم أتمكن من إثبات وجود نص الأسئلة والخيارات حرفياً في الملف. غير مكتمل/غير مطابق: '+unverifiable+'؛ غير صالح: '+invalid+'.';
+        professionalMessage('لم نعثر على أسئلة يمكن مطابقتها حرفياً مع المصدر. لن نضيف أسئلة من إنشاء الذكاء الاصطناعي.','error');return;
       }
-      let imported=0,needsReview=0,duplicates=0;
-      for(const number of expectedNumbers){const q=extractedByNumber.get(number);const pageNumber=Number(q.source_page);const sourceReference='سؤال المصدر '+number+(Number.isInteger(pageNumber)&&pageNumber>0?' • صفحة '+pageNumber:'');const answerIsVerified=q.answer_source==='answer_key';const explanation=String(q.explanation||'')+(answerIsVerified?'':' [إجابة مقترحة بواسطة الذكاء الاصطناعي — تتطلب مراجعة علمية]');const added=await cloudRequest('admin_add_question',{exam_id:examId,question_text:q.question.trim(),options:q.options,correct_option:Number(q.answer),difficulty:['easy','medium','hard'].includes(q.difficulty)?q.difficulty:'medium',source_reference:sourceReference,explanation});if(added.duplicate)duplicates++;else{imported++;if(!answerIsVerified)needsReview++;}}
-      progress.textContent='اكتمل الاستيراد بعد مطابقة المصدر: '+expectedCount+' رقماً أصلياً؛ أُضيف '+imported+'، وتُجاوز '+duplicates+' مطابقاً لما هو موجود مسبقاً. إجابات مقترحة تحتاج مراجعة: '+needsReview+'.';professionalMessage('تمت مطابقة أرقام الأسئلة مع المصدر قبل الحفظ. راجع الإجابات قبل النشر.','success');
+      let imported=0,needsReview=0,bankDuplicates=0;
+      for(let i=0;i<extracted.length;i++){
+        const q=extracted[i];
+        const pageNumber=Number(q.source_page);
+        const sourceReference=(q.source_question_number?'سؤال المصدر '+q.source_question_number:'رقم السؤال غير معروف — للمراجعة اليدوية')+
+          (Number.isInteger(pageNumber)&&pageNumber>0?' • صفحة '+pageNumber:'')+' • جزء '+q.source_chunk;
+        const answerIsVerified=q.answer_source==='answer_key';
+        const explanation=String(q.explanation||'')+(answerIsVerified?'':' [الإجابة مقترحة آلياً وغير معتمدة — راجعها يدوياً]');
+        const added=await cloudRequest('admin_add_question',{exam_id:examId,question_text:q.question.trim(),options:q.options,correct_option:Number(q.answer),difficulty:['easy','medium','hard'].includes(q.difficulty)?q.difficulty:'medium',source_reference:sourceReference,explanation});
+        if(added.duplicate)bankDuplicates++;else{imported++;needsReview++;}
+        progress.textContent='حفظ الأسئلة المطابقة للمصدر: '+(i+1)+' من '+extracted.length+'...';
+      }
+      progress.textContent='اكتمل الاستخراج من الملف فقط: '+imported+' سؤالاً أُضيف للمراجعة؛ '+bankDuplicates+' مكرراً تم تجاوزه؛ '+unnumbered+' بلا رقم أُرسل للمراجعة؛ '+unverifiable+' غير مطابق حرفياً لم يُحفظ؛ '+invalid+' غير صالح تم تجاوزه. لم يتم إنشاء أسئلة جديدة.';
+      professionalMessage('تم حفظ الأسئلة المستخرجة المطابقة للمصدر في قائمة المراجعة. لن تظهر للطلاب قبل اعتمادك.','success');
       const select=document.getElementById('profReviewExamSelect');if(select){select.value=examId;document.getElementById('profLoadQuestions')?.click();}
     }catch(err){progress.textContent='';professionalMessage(err.message||'تعذر استيراد الملف.','error');}finally{submit.disabled=false;}
   };
