@@ -3171,12 +3171,14 @@ function bindProfessionalAdminForms(){
         const sourceNorm=normalizeImportText(chunks[c]);
         for(const q of questions){
           if(!q||typeof q.question!=='string'||q.question.trim().length<5||!Array.isArray(q.options)||![4,5].includes(q.options.length)||q.options.some(x=>typeof x!=='string'||!x.trim())||!Number.isInteger(Number(q.answer))||Number(q.answer)<0||Number(q.answer)>=q.options.length){invalid++;continue;}
-          // لا نحفظ سؤالاً إلا إذا أعاد Gemini اقتباساً حرفياً يمكن العثور عليه في نص المصدر.
+          // تحقق من أن متن السؤال وكل خيار موجود فعلياً في نص الملف.
+          // source_quote دعم إضافي، لكنه ليس شرطاً وحيداً حتى لا تُرفض كل الأسئلة إذا لم يُرجعه النموذج.
           const quoteNorm=normalizeImportText(q.source_quote||'');
           const questionNorm=normalizeImportText(q.question);
-          const quoteContainsQuestion=Boolean(questionNorm)&&quoteNorm.includes(questionNorm);
-          const quoteContainsAllOptions=q.options.every(option=>{const optionNorm=normalizeImportText(option);return optionNorm.length>0&&quoteNorm.includes(optionNorm);});
-          if(!quoteNorm||quoteNorm.length<20||!sourceNorm.includes(quoteNorm)||!quoteContainsQuestion||!quoteContainsAllOptions){unverifiable++;continue;}
+          const questionFound=Boolean(questionNorm)&&sourceNorm.includes(questionNorm);
+          const optionsFound=q.options.every(option=>{const optionNorm=normalizeImportText(option);return optionNorm.length>0&&sourceNorm.includes(optionNorm);});
+          const quoteVerified=Boolean(quoteNorm)&&quoteNorm.length>=20&&sourceNorm.includes(quoteNorm)&&quoteNorm.includes(questionNorm)&&q.options.every(option=>quoteNorm.includes(normalizeImportText(option)));
+          if(!(quoteVerified||(questionFound&&optionsFound))){unverifiable++;continue;}
           const number=Number.isInteger(Number(q.source_question_number))&&Number(q.source_question_number)>0?Number(q.source_question_number):null;
           if(!number)unnumbered++;
           const fingerprint=normalizeImportText(q.question);
