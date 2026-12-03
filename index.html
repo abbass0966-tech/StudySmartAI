@@ -2242,11 +2242,12 @@ backStyle.textContent = `
   .app-back-button{border:0;border-radius:12px;background:#e8f1ff;color:#1558a6;padding:10px 14px;font-size:15px;font-weight:700;cursor:pointer;white-space:nowrap;min-height:42px}
   .app-topbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
   .app-brand{flex:1;min-width:150px}
+  .app-topbar .account-area{display:flex;align-items:center;gap:10px;flex-wrap:wrap;width:100%;justify-content:flex-start}
+  .app-account-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 `;
 document.head.append(backStyle);
 
 topbar.innerHTML = `
-  <button type="button" id="appBackButton" class="app-back-button" aria-label="رجوع للخلف" title="رجوع للخلف">← رجوع</button>
   <div class="app-brand">
     <div class="app-brand-icon">
   <span>🎓</span><span>📖</span>
@@ -2266,19 +2267,35 @@ accountName.className = 'account-name';
 accountName.id = 'appAccountName';
 
 accountArea.append(accountName);
-
+const accountActions = document.createElement('div');
+accountActions.className = 'app-account-actions';
+const appBackButton = document.createElement('button');
+appBackButton.type = 'button';
+appBackButton.id = 'appBackButton';
+appBackButton.className = 'app-back-button';
+appBackButton.textContent = '← رجوع';
+appBackButton.setAttribute('aria-label','رجوع للخلف');
+appBackButton.title = 'رجوع للخلف';
+accountActions.append(appBackButton);
 if (logoutButton) {
   logoutButton.hidden = false;
-  logoutButton.textContent = 'تسجيل الخروج';
-  accountArea.append(logoutButton);
+  logoutButton.textContent = '🚪 تسجيل الخروج';
+  accountActions.append(logoutButton);
 }
+accountArea.append(accountActions);
 
 topbar.append(accountArea);
 studentAppShell.append(topbar);
-const appBackButton = topbar.querySelector('#appBackButton');
-if (appBackButton) appBackButton.addEventListener('click', () => {
+appBackButton.addEventListener('click', () => {
   if (currentStudentPage === 'professionalExams' && professionalSelectedSpecialtyId) {
-    history.back();
+    professionalSelectedSpecialtyId = '';
+    professionalExamList = [];
+    const specialtySelect = document.getElementById('profSpecialtySelect');
+    const selected = document.getElementById('profSelectedSpecialty');
+    const examCards = document.getElementById('profExamCards');
+    if (specialtySelect) specialtySelect.value = '';
+    if (selected) selected.hidden = true;
+    if (examCards) examCards.innerHTML = '';
     return;
   }
   if (currentStudentPage !== 'home') {
@@ -3066,7 +3083,7 @@ function renderProfessionalExamHome(){
   intro.innerHTML='<h3>🎓 بنك الامتحانات المهنية</h3><p class="small">اختر تخصصك أولاً لعرض الامتحانات المتاحة داخله، بما فيها الامتحان الشامل.</p><div id="profMessage" class="small" aria-live="polite"></div>';
   wrap.append(intro);
   const selectCard=document.createElement('div');selectCard.className='prof-card';
-  selectCard.innerHTML='<h3>🎓 التخصصات المهنية</h3><p class="small">اختر اسم تخصصك لعرض الامتحانات الموجودة بداخله.</p><div id="profSpecialtyChoices" class="prof-list"></div><div id="profSelectedSpecialty" class="prof-actions" hidden><button type="button" class="secondary" id="profBackSpecialties">← الرجوع للتخصصات</button><h3 id="profSelectedSpecialtyName"></h3></div><div id="profExamCards" class="prof-list"></div>';
+  selectCard.innerHTML='<h3>🎓 بنك الامتحانات المهنية</h3><p class="small">اختر التخصص لعرض الامتحانات الموجودة بداخله، بما فيها الامتحان الشامل.</p><div class="prof-field"><label for="profSpecialtySelect">التخصصات المهنية</label><select id="profSpecialtySelect"><option value="">التخصصات المهنية</option>'+professionalExamSpecialties.map(x=>'<option value="'+professionalEscape(x.id)+'">'+professionalEscape(x.name_ar)+'</option>').join('')+'</select></div><button type="button" class="primary" id="profRefreshExams" style="width:100%;margin-top:10px">تحديث الاختبارات</button><div id="profSelectedSpecialty" hidden><h3 id="profSelectedSpecialtyName"></h3></div><div id="profExamCards" class="prof-list"></div>';
   wrap.append(selectCard);
   const history=document.createElement('div');history.className='prof-card';history.innerHTML='<h3>📋 سجل محاولاتي</h3><div class="prof-actions"><button type="button" class="secondary" id="profLoadHistory">عرض السجل</button></div><div id="profHistoryList" class="prof-list"></div>';
   wrap.append(history);
@@ -3078,40 +3095,31 @@ function renderProfessionalExamHome(){
     loadProfessionalAdminData();
   }
   root.querySelector('.page-heading')?.after(wrap);
-  const choices=document.getElementById('profSpecialtyChoices');
-  choices.hidden=false;
-  choices.innerHTML='';
-  if(!professionalExamSpecialties.length){
-    choices.innerHTML='<p class="prof-danger">لم تصل قائمة التخصصات من الخادم. اضغط إعادة تحميل الصفحة أو أرسل لنا صورة هذه الشاشة لفحص الاتصال.</p>';
-  } else {
-    professionalExamSpecialties.forEach(specialty=>{
-      const button=document.createElement('button');
-      button.type='button';button.className='prof-item';
-      button.style='width:100%;text-align:right;cursor:pointer';
-      button.innerHTML='<h4>'+professionalEscape(specialty.name_ar)+'</h4><p class="prof-muted">عرض الامتحانات داخل هذا التخصص</p>';
-      button.onclick=()=>loadProfessionalExamsForSpecialty(specialty.id,specialty.name_ar);
-      choices.append(button);
-    });
-  }
-  document.getElementById('profBackSpecialties').onclick=()=>{
-    professionalSelectedSpecialtyId='';professionalExamList=[];
-    document.getElementById('profSelectedSpecialty').hidden=true;
-    choices.hidden=false;
-    document.getElementById('profExamCards').innerHTML='';
-    history.pushState({studySmartApp:true,page:'professionalExams',specialtyId:''},'','#professional-exams');
+  const specialtySelect=document.getElementById('profSpecialtySelect');
+  const refreshExams=document.getElementById('profRefreshExams');
+  const showSelectedSpecialty=(load=true)=>{
+    const specialtyId=specialtySelect.value;
+    const specialty=specialtyId ? professionalExamSpecialties.find(x=>String(x.id)===String(specialtyId)) : null;
+    if(!specialty){
+      professionalSelectedSpecialtyId='';professionalExamList=[];
+      document.getElementById('profSelectedSpecialty').hidden=true;
+      document.getElementById('profExamCards').innerHTML='';
+      return;
+    }
+    if(load) loadProfessionalExamsForSpecialty(specialty.id,specialty.name_ar);
   };
+  specialtySelect.onchange=()=>showSelectedSpecialty(true);
+  refreshExams.onclick=()=>showSelectedSpecialty(true);
   document.getElementById('profLoadHistory').onclick=loadProfessionalHistory;
 }
 async function loadProfessionalExamsForSpecialty(specialtyId,specialtyName){
-  const choices=document.getElementById('profSpecialtyChoices');
   const selected=document.getElementById('profSelectedSpecialty');
   const box=document.getElementById('profExamCards');
   if(!specialtyId||!box)return;
   professionalSelectedSpecialtyId=specialtyId;
   history.pushState({studySmartApp:true,page:'professionalExams',specialtyId},'','#professional-exams');
-  choices.hidden=true;
   selected.hidden=false;
-  document.getElementById('profSelectedSpecialtyName').textContent=specialtyName;
+  document.getElementById('profSelectedSpecialtyName').textContent='امتحانات تخصص: '+specialtyName;
   box.innerHTML='<p class="prof-muted">جاري تحميل امتحانات '+professionalEscape(specialtyName)+'...</p>';
   try{
     const result=await cloudRequest('student_list_exams',{specialty_id:specialtyId});
