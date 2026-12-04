@@ -4299,6 +4299,30 @@ async function authRequest(action, data = {}) {
   return readApiResponse(response, 'تعذر إكمال العملية.');
 }
 
+// Authenticated requests for account data and cloud synchronization.
+// This helper is required by loadCloudLessons(), exam history, and lesson actions.
+async function cloudRequest(action, data = {}) {
+  if (!studentToken) {
+    throw new Error('انتهت جلسة الدخول. سجّل الدخول مرة أخرى.');
+  }
+
+  let response;
+  try {
+    response = await fetch(API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'text/plain',
+        'Authorization': 'Bearer ' + studentToken
+      },
+      body: JSON.stringify({ action, ...data })
+    });
+  } catch (error) {
+    throw new Error('تعذر الاتصال بالخادم. تحقق من الإنترنت ثم حاول مجدداً.');
+  }
+
+  return readApiResponse(response, 'تعذر تنفيذ طلب المزامنة.');
+}
+
 async function registerStudent() {
   const name = document.getElementById('registerName').value.trim();
   const nameEn = document.getElementById('registerNameEn')?.value.trim() || '';
