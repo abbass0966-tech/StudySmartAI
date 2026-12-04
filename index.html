@@ -1278,6 +1278,20 @@ function splitTextIntoChunks(text, maxChars = 8000) {
 
   return chunks;
 }
+// Shared client-side pacing: keep Gemini-backed Worker calls below the Free Tier RPM ceiling.
+let studySmartWorkerQueue = Promise.resolve();
+let studySmartLastWorkerStart = 0;
+function pacedWorkerFetch(url, options) {
+  const current = studySmartWorkerQueue.then(async () => {
+    const waitMs = Math.max(0, 5000 - (Date.now() - studySmartLastWorkerStart));
+    if (waitMs) await new Promise(resolve => setTimeout(resolve, waitMs));
+    studySmartLastWorkerStart = Date.now();
+    return fetch(url, options);
+  });
+  studySmartWorkerQueue = current.then(() => undefined, () => undefined);
+  return current;
+}
+
 async function callWorker(action) {
 const selected = getSelectedText();
 const chunks = splitTextIntoChunks(selected.text, 6000);
@@ -1290,7 +1304,7 @@ const difficulty = document.getElementById('difficulty').value;
 const totalCount = Math.min(50, Math.max(1, Number(document.getElementById('questionCount').value) || 10));
 
 async function sendChunk(requestAction, text, count, outputType) {
-  const response = await fetch(WORKER_URL, {
+  const response = await pacedWorkerFetch(WORKER_URL, {
     method: 'POST',
     headers: {'Content-Type':'text/plain','Authorization':'Bearer '+studentToken},
     body: JSON.stringify({
@@ -1358,7 +1372,7 @@ function pickEvenly(items, count) {
 }
 
 if (action === 'summary' || action === 'explain') {
-  const notes = await mapLimited(chunks, 2, async (chunk, i) => {
+  const notes = await mapLimited(chunks, 1, async (chunk, i) => {
     setAIStatus(language==='English'
       ? 'Analyzing part '+(i+1)+' of '+chunks.length+'...'
       : 'جارٍ تحليل الجزء '+(i+1)+' من '+chunks.length+'...');
@@ -1371,7 +1385,7 @@ if (action === 'summary' || action === 'explain') {
   while (level.length > 1) {
     const groups=[];
     for(let i=0;i<level.length;i+=4) groups.push(level.slice(i,i+4));
-    level = await mapLimited(groups, 2, async (group, i) => {
+    level = await mapLimited(groups, 1, async (group, i) => {
       setAIStatus(language==='English'
         ? 'Connecting analyzed sections — merge round '+round+' ('+(i+1)+'/'+groups.length+')...'
         : 'جارٍ ربط الأجزاء وتحويلها إلى '+(action==='summary'?'ملخص':'شرح')+' مترابط — مرحلة الدمج '+round+' ('+(i+1)+'/'+groups.length+')...');
@@ -1398,7 +1412,7 @@ if (action === 'exam' || action === 'quiz') {
   setAIStatus(language==='English'
     ? 'Reviewing all '+chunks.length+' lecture sections for balanced questions...'
     : 'جارٍ مراجعة جميع أجزاء المحاضرة ('+chunks.length+' جزءاً) لتوزيع الأسئلة بعدالة...');
-  const candidateSets = await mapLimited(groups, 2, async (group,i) => {
+  const candidateSets = await mapLimited(groups, 1, async (group,i) => {
     const result=await sendChunk(action,group.text,counts[i]);
     return parseQuestions(result);
   });
@@ -1429,7 +1443,7 @@ async function translateCurrentLesson(){
   setAIStatus('جارٍ إنشاء ترجمة إنجليزية كاملة للمحاضرة...');
   try{
     const source=contents[selectedLesson];
-    const response=await fetch(WORKER_URL,{method:'POST',headers:{'Content-Type':'text/plain','Authorization':'Bearer '+studentToken},body:JSON.stringify({action:'translate_lesson',text:source,lesson_title:selectedLesson,language:'English',target_language:'English',track:selectedTrack})});
+    const response=await pacedWorkerFetch(WORKER_URL,{method:'POST',headers:{'Content-Type':'text/plain','Authorization':'Bearer '+studentToken},body:JSON.stringify({action:'translate_lesson',text:source,lesson_title:selectedLesson,language:'English',target_language:'English',track:selectedTrack})});
     const data=await response.json();
     if(!response.ok||data.success===false||!data.result)throw new Error(data.error||'تعذرت ترجمة المحاضرة.');
     const translated=typeof data.result==='string'?extractJSON(data.result):data.result;
@@ -1518,9 +1532,9 @@ async function generateComprehensiveExam(){
     }
 
     const groupCounts=allGroups.length<=totalCount?allocateCounts(allGroups,totalCount):allGroups.map(()=>1);
-    const groupedCandidates=await mapLimited(allGroups,2,async(group,i)=>{
+    const groupedCandidates=await mapLimited(allGroups,1,async(group,i)=>{
       setAIStatus('جارٍ مراجعة الجزء '+(i+1)+' من '+allGroups.length+'\nالمحاضرة: '+group.lesson);
-      const response=await fetch(WORKER_URL,{
+      const response=await pacedWorkerFetch(WORKER_URL,{
         method:'POST',headers:{'Content-Type':'text/plain','Authorization':'Bearer '+studentToken},
         body:JSON.stringify({action:'exam',track:selectedTrack,text:group.text,language,difficulty,count:groupCounts[i]})
       });
