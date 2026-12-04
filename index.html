@@ -1997,6 +1997,12 @@ function renderPerformanceComparison(){
   renderProgressChart();
   renderPerformanceComparison();
   }
+function studentSafeExplanation(value){
+  return String(value || '')
+    .replace(/\s*\[الإجابة مقترحة آلياً وغير معتمدة — راجعها يدوياً\]/g, '')
+    .trim();
+}
+
 function renderExamHistory(){
   const box = document.getElementById('examHistoryList');
   if(!box) return;
@@ -2129,7 +2135,7 @@ renderStatistics();
     if(q.e){
       const explanation = document.createElement('p');
       explanation.className = 'small';
-      explanation.textContent = 'التفسير: ' + q.e;
+      explanation.textContent = 'التفسير: ' + studentSafeExplanation(q.e);
       card.append(explanation);
     }
 
@@ -2212,6 +2218,100 @@ let activeClinicalCase = null;
 let clinicalQuestionIndex = 0;
 let clinicalScore = 0;
 let clinicalAnswered = false;
+
+// واجهة ثنائية اللغة: تحفظ اختيار اللغة محلياً ولا تغيّر بيانات الحساب أو المحاضرات.
+const STUDY_APP_TRANSLATIONS = {
+  'الرئيسية':'Home','محاضراتي':'My Lectures','تلخيص':'Summary','شرح المحاضرة':'Explain Lesson',
+  'إنشاء امتحان':'Create Exam','امتحان شامل':'Comprehensive Exam','سجل الامتحانات':'Exam History',
+  'ملفي الشخصي':'My Profile','الإعدادات':'Settings','المساعد الطبي والصيدلاني':'Medical & Pharmacy Assistant',
+  'الحالات السريرية':'Clinical Cases','الامتحانات المهنية':'Professional Exams','المزيد':'More',
+  'إعدادات التطبيق':'App Settings','لغة التطبيق / App language':'App language',
+  'اختر لغة واجهة التطبيق. يمكنك تغييرها في أي وقت.':'Choose the app interface language. You can change it anytime.',
+  'يمكنك أيضاً ضبط لغة الناتج ومستوى الامتحان وعدد الأسئلة من إعدادات الدراسة.':'You can also set AI output language, exam difficulty, and question count in Study Settings.',
+  'ضبط إعدادات الدراسة':'Study Settings','إعدادات الدراسة والامتحان':'Study & Exam Settings',
+  'تُستخدم هذه الاختيارات عند تلخيص المحاضرات وإنشاء الامتحانات.':'These settings are used when summarizing lessons and creating exams.',
+  'لغة الناتج':'AI output language','العربية':'Arabic','مستوى الامتحان':'Exam difficulty',
+  'سهل':'Easy','متوسط':'Medium','صعب':'Hard','عدد الأسئلة':'Number of questions',
+  'تلخيص بالذكاء الاصطناعي':'AI Summary','شرح المحاضرة':'Explain Lesson',
+  'إنشاء امتحان من المحاضرة':'Create Lesson Exam','إنشاء امتحان شامل':'Create Comprehensive Exam',
+  'عرض النص المستخرج':'View Extracted Text','محاضرة':'Lesson','السابق':'Previous','التالي':'Next',
+  'إنهاء الامتحان وتصحيح الإجابات':'Submit & Grade Exam','إغلاق':'Close',
+  '🚪 تسجيل الخروج':'🚪 Log out','← رجوع':'← Back','رجوع للخلف':'Go back',
+  'الاسم:':'Name:','البريد:':'Email:','المراجع الطبية':'Medical References',
+  'ابدأ محادثة جديدة بكتابة سؤالك في الأسفل.':'Start a new conversation by typing your question below.',
+  'أنت':'You','المساعد الطبي':'Medical Assistant','التفسير: ':'Explanation: ',
+  'الإجابة الصحيحة':'Correct answer','إجابتك':'Your answer','النتيجة: ':'Score: ',
+  'الإصدار الحالي:':'Current version:','تاريخ الإصدار:':'Release date:',
+  'حالة توافق البيانات: جارٍ الفحص…':'Data compatibility: checking…',
+  'يتوفر تحديث جديد':'A new update is available','يمكنك التحقق من توفر إصدار أحدث.':'You can check for a newer version.',
+  '🔄 التحقق من وجود تحديث':'🔄 Check for updates','📲 تحديث التطبيق عبر Google Play':'📲 Update via Google Play',
+  'سجل التحديثات':'Changelog','إضافة محاضرة':'Add Lecture','لا توجد محاضرات بعد.':'No lectures yet.',
+  'اختر تخصصك الدراسي':'Choose your study track','🩺 الطب البشري':'🩺 Medicine','👨‍⚕️ التمريض':'👨‍⚕️ Nursing',
+  'الوقت المتبقي:':'Time remaining:','نتيجة الامتحان المهني':'Professional Exam Result',
+  'الإجابات الصحيحة':'Correct answers','النسبة المئوية':'Percentage','أسئلة بلا إجابة':'Unanswered questions',
+  'سجل المحاولات':'Attempt history','العودة للاختبارات':'Back to exams','مراجعة الإجابات':'Review answers',
+  'لا توجد محاولات مسجلة بعد.':'No attempts recorded yet.','إجابتك:':'Your answer:',
+  'الإجابة الصحيحة:':'Correct answer:','لم تتم الإجابة':'Not answered','المراجع':'References',
+  'مساعدك الدراسي الذكي — ارفع محاضرتك، افهمها، واختبر نفسك':'Your smart study assistant — upload a lecture, understand it, and test yourself',
+  'رفيقك الذكي للتعلّم والنجاح':'Your smart companion for learning and success',
+  'محاضراتك، والفهم، والتلخيص، والامتحانات في مكان واحد.':'Your lectures, explanations, summaries, and exams in one place.',
+  'تسجيل الدخول':'Log in','إنشاء حساب جديد':'Create a new account','نسيت كلمة المرور؟':'Forgot password?',
+  'تواصل معنا':'Contact us','💬 واتساب: 0117650701':'💬 WhatsApp: 0117650701','← الرئيسية':'← Home',
+  'أدخل بيانات حسابك لمتابعة رحلتك التعليمية.':'Enter your account details to continue your learning journey.',
+  'البريد الإلكتروني':'Email address','كلمة المرور':'Password','دخول إلى حسابي':'Log in to my account',
+  'ليس لديك حساب؟':'Don’t have an account?','أنشئ حسابك وابدأ رحلتك مع Study Smart AI.':'Create your account and start your journey with Study Smart AI.',
+  'الاسم الكامل':'Full name','تأكيد كلمة المرور':'Confirm password','إنشاء الحساب':'Create account',
+  'لديك حساب بالفعل؟':'Already have an account?','🔐 تعيين كلمة مرور جديدة':'🔐 Set a new password',
+  'تغيير كلمة المرور':'Change password','اختر تخصصك الدراسي':'Choose your study track',
+  'اختر المسار المناسب لك لتخصيص أدوات Study Smart AI حسب تخصصك.':'Choose the track that best fits you to tailor Study Smart AI to your specialty.',
+  'إضافة محاضرة':'Add a lecture','يدعم ملفات PDF وTXT وPowerPoint (PPT وPPTX) وWord (DOCX) والصور (JPG وPNG) مع استخراج النص عبر OCR. يلزم الإنترنت لتحميل المكتبات واستخدام خدمات Gemini.':'Supports PDF, TXT, PowerPoint (PPT/PPTX), Word (DOCX), and images (JPG/PNG), with OCR text extraction. Internet is required to load libraries and use Gemini services.',
+  'النسخ الاحتياطي واستعادة البيانات':'Backup and restore data','احفظ جميع محاضراتك ونتائج امتحاناتك، واستعد بياناتك عند الحاجة.':'Back up all your lectures and exam results, and restore your data whenever needed.',
+  'إنشاء نسخة احتياطية':'Create backup','استعادة نسخة احتياطية':'Restore backup','محاضراتي':'My Lectures',
+  'لا توجد محاضرات بعد.':'No lectures yet.','المحاضرة':'Lecture','عرض النص المستخرج':'View extracted text',
+  'إعدادات الذكاء الاصطناعي':'AI Settings','لغة الناتج':'Output language','امتحان المحاضرة':'Lesson Exam',
+  'اختر إجابة واحدة لكل سؤال، ثم اضغط على التصحيح.':'Choose one answer for each question, then select Grade.',
+  'السؤال 1 من 10':'Question 1 of 10','الوقت: 00:00':'Time: 00:00','إحصائيات الأداء':'Performance Statistics',
+  'عدد الامتحانات':'Number of exams','متوسط الدرجات':'Average score','أعلى درجة':'Highest score',
+  'تطور المستوى الدراسي 📈':'Study progress 📈','مقارنة آخر 5 امتحانات':'Compare the last 5 exams',
+  'لم تتوفر بيانات كافية للمقارنة.':'Not enough data available for comparison.','نسبة النجاح':'Pass rate',
+  'سجل الامتحانات':'Exam History','جارٍ تحميل سجل الامتحانات...':'Loading exam history...',
+  '© Study Smart AI — رفيقك الذكي للتعلّم والنجاح':'© Study Smart AI — Your smart companion for learning and success',
+  'حفظ':'Save','إلغاء':'Cancel','حذف':'Delete','بحث':'Search','إرسال':'Send','إعادة المحاولة':'Try again',
+  'جاري التحميل...':'Loading...','جاري المعالجة...':'Processing...','حدث خطأ':'An error occurred',
+  'تم الحفظ بنجاح':'Saved successfully','تمت العملية بنجاح':'Completed successfully','لا توجد نتائج':'No results',
+  'اختر ملفاً':'Choose a file','رفع الملف':'Upload file','الامتحانات المهنية':'Professional Exams',
+  'التخصصات المهنية':'Professional specialties','كل التخصصات':'All specialties','اختر الاختبار':'Choose an exam',
+  'اعتماد':'Approve','رفض':'Reject','حذف السؤال':'Delete question','مراجعة السؤال':'Review question',
+  'الإجابة مقترحة آلياً وغير معتمدة — راجعها يدوياً':'AI-suggested answer — not verified; review manually'
+};
+function getStudyAppLanguage(){return localStorage.getItem('studyAppLanguage')==='en'?'en':'ar';}
+function translateStudyAppText(root=document.body){
+  if(getStudyAppLanguage()!=='en') return;
+  const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+  const nodes=[];while(walker.nextNode())nodes.push(walker.currentNode);
+  nodes.forEach(node=>{
+    const raw=node.nodeValue, trimmed=raw.trim();
+    if(!trimmed) return;
+    if(STUDY_APP_TRANSLATIONS[trimmed]) node.nodeValue=raw.replace(trimmed,STUDY_APP_TRANSLATIONS[trimmed]);
+    else {
+      for(const [ar,en] of Object.entries(STUDY_APP_TRANSLATIONS)){
+        if(trimmed.startsWith(ar) && ar.length>3){node.nodeValue=raw.replace(ar,en);break;}
+      }
+    }
+  });
+  root.querySelectorAll('[placeholder],[title],[aria-label]').forEach(el=>{
+    ['placeholder','title','aria-label'].forEach(attr=>{const v=el.getAttribute(attr);if(v&&STUDY_APP_TRANSLATIONS[v])el.setAttribute(attr,STUDY_APP_TRANSLATIONS[v]);});
+  });
+}
+function applyStudyAppLanguage(language,save=true){
+  const lang=language==='en'?'en':'ar';
+  if(save)localStorage.setItem('studyAppLanguage',lang);
+  document.documentElement.lang=lang;
+  document.documentElement.dir=lang==='en'?'ltr':'rtl';
+  const selector=document.getElementById('appLanguageSelect');if(selector)selector.value=lang;
+  if(lang==='en')translateStudyAppText();
+  else location.reload();
+}
 
 function buildStudentLayout() {
   if (appLayoutReady) return;
@@ -2504,12 +2604,18 @@ studentPages.settings.append(settingsCard);
   studentPages.profile.append(profileCard);
   const settingsInfo = document.createElement('div');
   settingsInfo.className = 'settings-card';
-  settingsInfo.innerHTML = '<h3>إعدادات التطبيق</h3><p class="small">يمكنك ضبط لغة الناتج ومستوى الامتحان وعدد الأسئلة من هذه الصفحة. وتُطبّق الإعدادات عند استخدام أدوات التلخيص والشرح والامتحانات.</p><button type="button" class="secondary" id="openStudySettings">ضبط إعدادات الدراسة</button>';
+  settingsInfo.innerHTML = '<h3>إعدادات التطبيق</h3><div class="settings-field"><label for="appLanguageSelect">لغة التطبيق / App language</label><select id="appLanguageSelect"><option value="ar">العربية</option><option value="en">English</option></select></div><p class="small">اختر لغة واجهة التطبيق. يمكنك تغييرها في أي وقت.</p><p class="small">يمكنك أيضاً ضبط لغة الناتج ومستوى الامتحان وعدد الأسئلة من إعدادات الدراسة.</p><button type="button" class="secondary" id="openStudySettings">ضبط إعدادات الدراسة</button>';
   settingsInfo.querySelector('button').addEventListener('click', () => {
     const settings = studentPages.settings.querySelector('.settings-card');
     settings.scrollIntoView({behavior:'smooth',block:'start'});
   });
   studentPages.settings.append(settingsInfo);
+  const appLanguageSelect=document.getElementById('appLanguageSelect');
+  if(appLanguageSelect){
+    appLanguageSelect.value=getStudyAppLanguage();
+    appLanguageSelect.addEventListener('change',()=>applyStudyAppLanguage(appLanguageSelect.value));
+  }
+
 
   // Release center: readable version history; informational only.
   const releaseCard = document.createElement('section');
@@ -3184,7 +3290,7 @@ async function loadProfessionalHistory(){
 async function reviewProfessionalAttempt(attemptId){
   const box=document.getElementById('profHistoryList');if(box)box.textContent='جاري تحميل المراجعة...';
   try{const r=await cloudRequest('student_exam_review',{attempt_id:attemptId});if(!box)return;box.innerHTML='<h4>'+professionalEscape(r.exam?.title||'مراجعة الامتحان')+'</h4><p class="prof-muted">النتيجة: '+Number(r.exam?.score||0)+' / '+Number(r.exam?.total_questions||0)+'</p>';
-    (r.review||[]).forEach((q,i)=>{const item=document.createElement('div');item.className='prof-question';const selected=q.selected_option===null?'لم تتم الإجابة':(q.options[q.selected_option]||'');const correct=q.options[q.correct_option]||'';item.innerHTML='<h4>السؤال '+(i+1)+': '+professionalEscape(q.question_text)+'</h4><p>إجابتك: '+professionalEscape(selected)+'</p><p class="prof-success">الإجابة الصحيحة: '+professionalEscape(correct)+'</p><p class="small">'+professionalEscape(q.explanation||'')+'</p>';box.append(item);});
+    (r.review||[]).forEach((q,i)=>{const item=document.createElement('div');item.className='prof-question';const selected=q.selected_option===null?'لم تتم الإجابة':(q.options[q.selected_option]||'');const correct=q.options[q.correct_option]||'';item.innerHTML='<h4>السؤال '+(i+1)+': '+professionalEscape(q.question_text)+'</h4><p>إجابتك: '+professionalEscape(selected)+'</p><p class="prof-success">الإجابة الصحيحة: '+professionalEscape(correct)+'</p><p class="small">'+professionalEscape(studentSafeExplanation(q.explanation||''))+'</p>';box.append(item);});
   }catch(e){if(box)box.textContent=e.message;}
 }
 async function loadProfessionalAdminData(){
@@ -3293,7 +3399,7 @@ function bindProfessionalAdminForms(){
       const select=document.getElementById('profReviewExamSelect');if(select){select.value=examId;document.getElementById('profLoadQuestions')?.click();}
     }catch(err){progress.textContent='';professionalMessage(err.message||'تعذر استيراد الملف.','error');}finally{submit.disabled=false;}
   };
-  const load=document.getElementById('profLoadQuestions');if(load)load.onclick=async()=>{const examId=document.getElementById('profReviewExamSelect').value;const box=document.getElementById('profQuestionReview');if(!examId){professionalMessage('اختر الاختبار أولاً.','error');return;}box.textContent='جاري تحميل الأسئلة...';try{const r=await cloudRequest('admin_list_questions',{exam_id:examId});box.innerHTML='';(r.questions||[]).forEach((q,i)=>{const row=document.createElement('div');row.className='prof-item';row.innerHTML='<strong>س'+(i+1)+': '+professionalEscape(q.question_text)+'</strong><p class="prof-muted">الحالة: '+professionalEscape(q.verification_status)+' • الإجابة: '+professionalEscape(q.options[q.correct_option]||'')+(q.source_reference?' • المصدر: '+professionalEscape(q.source_reference):'')+'</p><div class="prof-actions"><button class="primary" data-prof-q="'+professionalEscape(q.id)+'" data-prof-qstatus="approved">اعتماد</button><button class="secondary" data-prof-q="'+professionalEscape(q.id)+'" data-prof-qstatus="rejected">رفض</button><button class="secondary" data-prof-q="'+professionalEscape(q.id)+'" data-prof-qstatus="pending_review">إرجاع للمراجعة</button><button type="button" class="secondary" data-prof-delete-question="'+professionalEscape(q.id)+'">🗑️ حذف السؤال</button></div>';box.append(row);});box.querySelectorAll('[data-prof-q]').forEach(b=>b.onclick=async()=>{try{await cloudRequest('admin_update_question_status',{question_id:b.dataset.profQ,status:b.dataset.profQstatus});b.closest('.prof-item').querySelector('.prof-muted').textContent='تم تحديث حالة السؤال إلى: '+b.dataset.profQstatus;professionalMessage('تم تحديث حالة السؤال.','success');}catch(err){professionalMessage(err.message,'error');}});box.querySelectorAll('[data-prof-delete-question]').forEach(b=>b.onclick=async()=>{if(!confirm('هل أنت متأكد من حذف هذا السؤال نهائياً؟'))return;b.disabled=true;try{const out=await cloudRequest('admin_delete_question',{question_id:b.dataset.profDeleteQuestion});professionalMessage(out.message||'تم حذف السؤال.','success');document.getElementById('profLoadQuestions')?.click();}catch(err){professionalMessage(err.message,'error');b.disabled=false;}});if(!(r.questions||[]).length)box.textContent='لا توجد أسئلة لهذا الاختبار.';}catch(err){box.textContent=err.message;}};
+  const load=document.getElementById('profLoadQuestions');if(load)load.onclick=async()=>{const examId=document.getElementById('profReviewExamSelect').value;const box=document.getElementById('profQuestionReview');if(!examId){professionalMessage('اختر الاختبار أولاً.','error');return;}box.textContent='جاري تحميل الأسئلة...';try{const r=await cloudRequest('admin_list_questions',{exam_id:examId});box.innerHTML='';(r.questions||[]).forEach((q,i)=>{const row=document.createElement('div');row.className='prof-item';row.innerHTML='<strong>س'+(i+1)+': '+professionalEscape(q.question_text)+'</strong><p class="prof-muted">الحالة: '+professionalEscape(q.verification_status)+' • الإجابة: '+professionalEscape(q.options[q.correct_option]||'')+(q.source_reference?' • المصدر: '+professionalEscape(q.source_reference):'')+'</p>'+(String(q.explanation||'').includes('الإجابة مقترحة آلياً وغير معتمدة')?'<p class="prof-muted" style="color:#9a5b00">⚠️ إجابة مقترحة آلياً وغير معتمدة — يلزم مراجعتها قبل الاعتماد.</p>':'')+'<div class="prof-actions"><button class="primary" data-prof-q="'+professionalEscape(q.id)+'" data-prof-qstatus="approved">اعتماد</button><button class="secondary" data-prof-q="'+professionalEscape(q.id)+'" data-prof-qstatus="rejected">رفض</button><button class="secondary" data-prof-q="'+professionalEscape(q.id)+'" data-prof-qstatus="pending_review">إرجاع للمراجعة</button><button type="button" class="secondary" data-prof-delete-question="'+professionalEscape(q.id)+'">🗑️ حذف السؤال</button></div>';box.append(row);});box.querySelectorAll('[data-prof-q]').forEach(b=>b.onclick=async()=>{try{await cloudRequest('admin_update_question_status',{question_id:b.dataset.profQ,status:b.dataset.profQstatus});b.closest('.prof-item').querySelector('.prof-muted').textContent='تم تحديث حالة السؤال إلى: '+b.dataset.profQstatus;professionalMessage('تم تحديث حالة السؤال.','success');}catch(err){professionalMessage(err.message,'error');}});box.querySelectorAll('[data-prof-delete-question]').forEach(b=>b.onclick=async()=>{if(!confirm('هل أنت متأكد من حذف هذا السؤال نهائياً؟'))return;b.disabled=true;try{const out=await cloudRequest('admin_delete_question',{question_id:b.dataset.profDeleteQuestion});professionalMessage(out.message||'تم حذف السؤال.','success');document.getElementById('profLoadQuestions')?.click();}catch(err){professionalMessage(err.message,'error');b.disabled=false;}});if(!(r.questions||[]).length)box.textContent='لا توجد أسئلة لهذا الاختبار.';}catch(err){box.textContent=err.message;}};
 }
 
 let currentStudentPage = 'home';
@@ -4004,6 +4110,13 @@ function logoutStudent() {
   showLogin();
   showMessage('تم تسجيل الخروج بنجاح.');
   }
+  if(getStudyAppLanguage()==='en'){
+    document.documentElement.lang='en';document.documentElement.dir='ltr';
+    translateStudyAppText();
+    const languageObserver=new MutationObserver(records=>records.forEach(record=>record.addedNodes.forEach(node=>{if(node.nodeType===Node.ELEMENT_NODE)translateStudyAppText(node);else if(node.nodeType===Node.TEXT_NODE){const v=node.nodeValue.trim();if(STUDY_APP_TRANSLATIONS[v])node.nodeValue=node.nodeValue.replace(v,STUDY_APP_TRANSLATIONS[v]);}})));
+    languageObserver.observe(document.body,{childList:true,subtree:true,characterData:true});
+  }
+
 if (!new URLSearchParams(window.location.search).has('reset_token')) {
   showWelcomePanel();
   restoreStudentSession();
