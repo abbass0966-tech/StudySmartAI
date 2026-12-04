@@ -2770,13 +2770,18 @@ studentPages.settings.append(settingsCard);
     settings.scrollIntoView({behavior:'smooth',block:'start'});
   });
   studentPages.settings.append(settingsInfo);
-  const appLanguageSelect=document.getElementById('appLanguageSelect');
-  if(appLanguageSelect){
-    appLanguageSelect.value=getStudyAppLanguage();
-    const applyLanguageButton=document.getElementById('applyAppLanguageBtn');
-    if(applyLanguageButton){
-      applyLanguageButton.addEventListener('click',()=>applyStudyAppLanguage(appLanguageSelect.value));
-    }
+  // Bind controls from settingsInfo itself: studentPages.settings is still
+  // detached while buildStudentLayout() is constructing the page, so
+  // document.getElementById() cannot find these controls yet.
+  const appLanguageSelect=settingsInfo.querySelector('#appLanguageSelect');
+  const applyLanguageButton=settingsInfo.querySelector('#applyAppLanguageBtn');
+  if(appLanguageSelect) appLanguageSelect.value=getStudyAppLanguage();
+  if(applyLanguageButton && appLanguageSelect){
+    applyLanguageButton.addEventListener('click',()=>{
+      applyLanguageButton.disabled=true;
+      applyLanguageButton.textContent=appLanguageSelect.value==='en'?'Applying…':'جارٍ تطبيق اللغة…';
+      applyStudyAppLanguage(appLanguageSelect.value);
+    });
   }
 
 
