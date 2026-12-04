@@ -568,19 +568,22 @@ body:has(#studentAppShell:not([hidden])) > header {
     <p id="registerStatus" class="small" aria-live="polite"></p>
   </section>
   <section class="card" id="resetPasswordPanel" hidden>
-  <h2>🔐 تعيين كلمة مرور جديدة</h2>
-
-  <input
-    id="newPassword"
-    type="password"
-    placeholder="كلمة المرور الجديدة (8 أحرف على الأقل)"
-  >
-
-  <button onclick="submitNewPassword()">
-    تغيير كلمة المرور
-  </button>
-
-  <p id="resetPasswordStatus" class="small"></p>
+  <h2>🔐 استعادة كلمة المرور</h2>
+  <div id="resetEmailStep">
+    <label for="resetEmail">البريد الإلكتروني</label><input id="resetEmail" type="email" autocomplete="email" placeholder="أدخل بريدك الإلكتروني">
+    <button class="primary-action full-action" type="button" id="sendResetCodeBtn" onclick="requestResetCode()">إرسال رمز التحقق</button>
+  </div>
+  <div id="resetCodeStep" hidden>
+    <label for="resetCode">رمز التحقق (6 أرقام)</label><input id="resetCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000">
+    <button class="primary-action full-action" type="button" id="verifyResetCodeBtn" onclick="verifyResetCode()">تحقق من الرمز</button>
+  </div>
+  <div id="resetNewPasswordStep" hidden>
+    <label for="newPassword">كلمة المرور الجديدة</label><input id="newPassword" type="password" autocomplete="new-password" placeholder="8 أحرف على الأقل">
+    <label for="newPasswordConfirm">تأكيد كلمة المرور</label><input id="newPasswordConfirm" type="password" autocomplete="new-password" placeholder="أعد كتابة كلمة المرور">
+    <button class="primary-action full-action" type="button" id="submitResetPasswordBtn" onclick="submitNewPassword()">حفظ كلمة المرور</button>
+  </div>
+  <p id="resetPasswordStatus" class="small" aria-live="polite"></p>
+  <button type="button" class="inline-link" onclick="showLoginPanel()">العودة لتسجيل الدخول</button>
   </section>
   <section class="card" hidden>
   <button id="logoutBtn" class="secondary"
@@ -3279,6 +3282,19 @@ studentPages.settings.append(settingsCard);
     }catch(error){status.textContent=studyLanguageSafeError(error,'تعذر حفظ الاسم.','Could not save your name.');}
     finally{button.disabled=false;}
   });
+  profileCard.insertAdjacentHTML('beforeend', '<hr style="margin:18px 0"><h3>'+(profileEnglish?'Change password':'تغيير كلمة المرور')+'</h3><div class="settings-field"><label for="profileCurrentPassword">'+(profileEnglish?'Current password':'كلمة المرور الحالية')+'</label><input id="profileCurrentPassword" type="password" autocomplete="current-password"></div><div class="settings-field"><label for="profileNewPassword">'+(profileEnglish?'New password':'كلمة المرور الجديدة')+'</label><input id="profileNewPassword" type="password" autocomplete="new-password"></div><div class="settings-field"><label for="profileConfirmPassword">'+(profileEnglish?'Confirm new password':'تأكيد كلمة المرور الجديدة')+'</label><input id="profileConfirmPassword" type="password" autocomplete="new-password"></div><button type="button" class="primary" id="changeProfilePasswordBtn" style="width:100%;margin-top:10px">'+(profileEnglish?'Update password':'تحديث كلمة المرور')+'</button><p id="profilePasswordStatus" class="small" aria-live="polite"></p>');
+  profileCard.querySelector('#changeProfilePasswordBtn').addEventListener('click', async()=>{
+    const currentPassword=profileCard.querySelector('#profileCurrentPassword').value;
+    const newPassword=profileCard.querySelector('#profileNewPassword').value;
+    const confirmPassword=profileCard.querySelector('#profileConfirmPassword').value;
+    const status=profileCard.querySelector('#profilePasswordStatus');
+    const button=profileCard.querySelector('#changeProfilePasswordBtn');
+    if(!currentPassword || newPassword.length<8 || newPassword!==confirmPassword){status.textContent=profileEnglish?'Check the current password and make sure the new passwords match (at least 8 characters).':'أدخل كلمة المرور الحالية، واجعل الجديدة 8 أحرف على الأقل ومتطابقة مع التأكيد.';return;}
+    button.disabled=true;status.textContent=profileEnglish?'Updating…':'جارٍ تحديث كلمة المرور…';
+    try{const response=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain','Authorization':'Bearer '+studentToken},body:JSON.stringify({action:'change_password',currentPassword,newPassword})});const result=await readApiResponse(response,'Could not change password.');profileCard.querySelector('#profileCurrentPassword').value='';profileCard.querySelector('#profileNewPassword').value='';profileCard.querySelector('#profileConfirmPassword').value='';status.textContent=profileEnglish?'Password changed successfully.':'تم تغيير كلمة المرور بنجاح.';}
+    catch(error){status.textContent=studyLanguageSafeError(error,'تعذر تغيير كلمة المرور. تأكد من كلمة المرور الحالية.','Could not change password. Check your current password.');}
+    finally{button.disabled=false;}
+  });
   studentPages.profile.append(profileCard);
   const settingsInfo = document.createElement('div');
   settingsInfo.className = 'settings-card';
@@ -4341,19 +4357,36 @@ async function loginStudent() {
   }
 }
 async function forgotPassword() {
-  const email = document.getElementById('authEmail').value.trim();
-  const status = document.getElementById('authStatus');
-  if (!email) {
-    status.textContent = studyLocalized('أدخل بريدك الإلكتروني أولاً.','Enter your email address first.');
-    return;
-  }
-  status.textContent = studyLocalized('جاري إرسال رابط الاستعادة...','Sending the password reset link…');
-  try {
-    await authRequest('request_password_reset', { email });
-    status.textContent = studyLocalized('إذا كان البريد مسجلاً، سيصلك رابط استعادة كلمة المرور.','If this email is registered, you will receive a password reset link.');
-  } catch (error) {
-    status.textContent = studyLanguageSafeError(error,'تعذر إرسال رابط الاستعادة. حاول مرة أخرى.','Could not send the reset link. Please try again.');
-  }
+  const email=document.getElementById('authEmail').value.trim();
+  if(!email){document.getElementById('authStatus').textContent=studyLocalized('أدخل بريدك الإلكتروني أولاً.','Enter your email address first.');return;}
+  document.getElementById('resetEmail').value=email;
+  mainSections.forEach(section=>{section.hidden=section.id!=='resetPasswordPanel';});
+  document.getElementById('resetPasswordPanel').hidden=false;
+  document.getElementById('resetEmailStep').hidden=false;document.getElementById('resetCodeStep').hidden=true;document.getElementById('resetNewPasswordStep').hidden=true;
+  document.getElementById('resetPasswordStatus').textContent='';
+}
+let passwordResetProof='';
+async function requestResetCode(){
+ const email=document.getElementById('resetEmail').value.trim(),btn=document.getElementById('sendResetCodeBtn'),status=document.getElementById('resetPasswordStatus');
+ if(!email){status.textContent=studyLocalized('أدخل البريد الإلكتروني.','Enter your email address.');return;}
+ btn.disabled=true;status.textContent=studyLocalized('جارٍ إرسال الرمز…','Sending code…');
+ try{await authRequest('request_password_reset',{email});document.getElementById('resetEmailStep').hidden=true;document.getElementById('resetCodeStep').hidden=false;status.textContent=studyLocalized('إذا كان البريد مسجلاً، سيصلك رمز من 6 أرقام. صالح لمدة 10 دقائق.','If the email is registered, a 6-digit code will arrive. It is valid for 10 minutes.');}
+ catch(e){status.textContent=studyLanguageSafeError(e,'تعذر إرسال الرمز. حاول لاحقاً.','Could not send the code. Try later.');}finally{btn.disabled=false;}
+}
+async function verifyResetCode(){
+ const email=document.getElementById('resetEmail').value.trim(),code=document.getElementById('resetCode').value.trim(),btn=document.getElementById('verifyResetCodeBtn'),status=document.getElementById('resetPasswordStatus');
+ if(!/^\d{6}$/.test(code)){status.textContent=studyLocalized('أدخل رمزاً مكوّناً من 6 أرقام.','Enter the 6-digit code.');return;}
+ btn.disabled=true;status.textContent=studyLocalized('جارٍ التحقق…','Verifying…');
+ try{const result=await authRequest('verify_password_reset_code',{email,code});passwordResetProof=result.proof;document.getElementById('resetCodeStep').hidden=true;document.getElementById('resetNewPasswordStep').hidden=false;status.textContent=studyLocalized('تم التحقق. أدخل كلمة المرور الجديدة.','Verified. Enter your new password.');}
+ catch(e){status.textContent=studyLanguageSafeError(e,'الرمز غير صحيح أو منتهي الصلاحية.','The code is incorrect or expired.');}finally{btn.disabled=false;}
+}
+async function submitNewPassword(){
+ const password=document.getElementById('newPassword').value,confirm=document.getElementById('newPasswordConfirm').value,status=document.getElementById('resetPasswordStatus'),btn=document.getElementById('submitResetPasswordBtn');
+ if(!passwordResetProof){status.textContent=studyLocalized('تحقق من الرمز أولاً.','Verify the code first.');return;}
+ if(password.length<8||password!==confirm){status.textContent=studyLocalized('تأكد أن كلمة المرور 8 أحرف على الأقل وأن التأكيد مطابق.','Use at least 8 characters and make sure both passwords match.');return;}
+ btn.disabled=true;status.textContent=studyLocalized('جارٍ تغيير كلمة المرور…','Updating password…');
+ try{await authRequest('reset_password',{proof:passwordResetProof,password});passwordResetProof='';document.getElementById('newPassword').value='';document.getElementById('newPasswordConfirm').value='';document.getElementById('resetPasswordPanel').hidden=true;showLoginPanel();document.getElementById('authStatus').textContent=studyLocalized('تم تغيير كلمة المرور بنجاح. سجّل الدخول بكلمة المرور الجديدة.','Password changed. Sign in with your new password.');}
+ catch(e){status.textContent=studyLanguageSafeError(e,'تعذر تغيير كلمة المرور. ابدأ الاستعادة من جديد إذا انتهت صلاحية التحقق.','Could not change password. Restart recovery if verification expired.');}finally{btn.disabled=false;}
 }
 
 function medicalHistoryKey(){
@@ -4558,66 +4591,10 @@ async function sendMedicalQuestion(){
 }
 
 function showResetPasswordPanel() {
-const token = new URLSearchParams(window.location.search)
-.get('reset_token');
-
-if (token) {
-mainSections.forEach(section => {
-section.hidden = section.id !== 'resetPasswordPanel';
-});
-
-document.getElementById('resetPasswordPanel').hidden = false;
-document.getElementById('logoutBtn').hidden = true;
-
-}
+  // Password recovery is now handled by the in-app OTP flow; no reset token is read from the URL.
 }
 
-async function submitNewPassword() {
-  const token = new URLSearchParams(window.location.search)
-    .get('reset_token');
-
-  const password = document.getElementById('newPassword').value;
-  const status = document.getElementById('resetPasswordStatus');
-
-  if (!token) {
-    status.textContent = studyLocalized('رابط الاستعادة غير صالح.','This password reset link is invalid.');
-    return;
-  }
-
-  if (password.length < 8) {
-    status.textContent = studyLocalized('كلمة المرور يجب ألا تقل عن 8 أحرف.','Password must be at least 8 characters long.');
-    return;
-  }
-
-  status.textContent = studyLocalized('جاري تغيير كلمة المرور...','Updating your password…');
-
-  try {
-    await authRequest('reset_password', {
-      token,
-      password
-    });
-
-    document.getElementById('newPassword').value = '';
-
-    document.getElementById('resetPasswordPanel').hidden = true;
-
-    history.replaceState({}, '', window.location.pathname);
-
-    logoutStudent();
-
-    showLoginPanel();
-    document.getElementById('authStatus').textContent =
-      studyLocalized('تم تغيير كلمة المرور بنجاح. سجّل الدخول بكلمة المرور الجديدة.','Your password has been changed. Sign in with your new password.');
-  } catch (error) {
-    status.textContent = studyLanguageSafeError(error,'تعذر تغيير كلمة المرور. تحقق من الرابط وحاول مرة أخرى.','Could not update the password. Check the link and try again.');
-  }
-}
-
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', showResetPasswordPanel);
-} else {
-  showResetPasswordPanel();
-}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', showResetPasswordPanel); else showResetPasswordPanel();
 function getAccountExamHistories(){
   try {
     const value = JSON.parse(localStorage.getItem('studyExamHistoryByOwner') || '{}');
@@ -4840,10 +4817,8 @@ function logoutStudent() {
     languageObserver.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['placeholder','title','aria-label']});
   }
 
-if (!new URLSearchParams(window.location.search).has('reset_token')) {
-  showWelcomePanel();
-  restoreStudentSession();
-}
+showWelcomePanel();
+restoreStudentSession();
   </script>
 </body>
 </html>
