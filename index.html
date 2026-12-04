@@ -2242,27 +2242,6 @@ const API_URL = 'https://studysmartai-api.abbass0966.workers.dev';
 let studentToken = localStorage.getItem('studyAuthToken') || '';
 let currentStudent = null;
 
-// Authenticated requests to the Cloudflare Worker used by lessons, results and assistant features.
-async function cloudRequest(action, data = {}) {
-  if (!studentToken) {
-    throw new Error('انتهت جلسة الدخول. سجّل الدخول مرة أخرى.');
-  }
-  let response;
-  try {
-    response = await fetch(API_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'text/plain',
-        'Authorization': 'Bearer ' + studentToken
-      },
-      body: JSON.stringify({ action, ...data })
-    });
-  } catch (error) {
-    throw new Error('تعذر الاتصال بالخادم. تحقق من الإنترنت ثم حاول مجدداً.');
-  }
-  return readApiResponse(response, 'تعذر إكمال طلب السحابة.');
-}
-
 const authPanel = document.getElementById('authPanel');
 const mainSections = [...document.querySelector('main').children];
 let studentAppShell = null;
@@ -4378,13 +4357,18 @@ async function loginStudent() {
   }
 }
 async function forgotPassword() {
-  const email=document.getElementById('authEmail').value.trim();
-  if(!email){document.getElementById('authStatus').textContent=studyLocalized('أدخل بريدك الإلكتروني أولاً.','Enter your email address first.');return;}
-  document.getElementById('resetEmail').value=email;
-  mainSections.forEach(section=>{section.hidden=section.id!=='resetPasswordPanel';});
-  document.getElementById('resetPasswordPanel').hidden=false;
-  document.getElementById('resetEmailStep').hidden=false;document.getElementById('resetCodeStep').hidden=true;document.getElementById('resetNewPasswordStep').hidden=true;
-  document.getElementById('resetPasswordStatus').textContent='';
+  const email = document.getElementById('authEmail').value.trim();
+  const resetEmailInput = document.getElementById('resetEmail');
+  resetEmailInput.value = email;
+  mainSections.forEach(section => { section.hidden = section.id !== 'resetPasswordPanel'; });
+  document.getElementById('resetPasswordPanel').hidden = false;
+  document.getElementById('resetEmailStep').hidden = false;
+  document.getElementById('resetCodeStep').hidden = true;
+  document.getElementById('resetNewPasswordStep').hidden = true;
+  document.getElementById('resetPasswordStatus').textContent = email
+    ? ''
+    : studyLocalized('أدخل بريدك الإلكتروني المسجل ثم اضغط إرسال رمز التحقق.','Enter your registered email, then tap Send verification code.');
+  resetEmailInput.focus();
 }
 let passwordResetProof='';
 async function requestResetCode(){
