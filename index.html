@@ -2242,6 +2242,27 @@ const API_URL = 'https://studysmartai-api.abbass0966.workers.dev';
 let studentToken = localStorage.getItem('studyAuthToken') || '';
 let currentStudent = null;
 
+// Authenticated requests to the Cloudflare Worker used by lessons, results and assistant features.
+async function cloudRequest(action, data = {}) {
+  if (!studentToken) {
+    throw new Error('انتهت جلسة الدخول. سجّل الدخول مرة أخرى.');
+  }
+  let response;
+  try {
+    response = await fetch(API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'text/plain',
+        'Authorization': 'Bearer ' + studentToken
+      },
+      body: JSON.stringify({ action, ...data })
+    });
+  } catch (error) {
+    throw new Error('تعذر الاتصال بالخادم. تحقق من الإنترنت ثم حاول مجدداً.');
+  }
+  return readApiResponse(response, 'تعذر إكمال طلب السحابة.');
+}
+
 const authPanel = document.getElementById('authPanel');
 const mainSections = [...document.querySelector('main').children];
 let studentAppShell = null;
