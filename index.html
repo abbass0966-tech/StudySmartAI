@@ -4323,6 +4323,9 @@ async function cloudRequest(action, data = {}) {
   return readApiResponse(response, 'تعذر تنفيذ طلب المزامنة.');
 }
 
+// إتاحة الدالة عالمياً لضمان وصول جميع أجزاء التطبيق إليها.
+window.cloudRequest = cloudRequest;
+
 async function registerStudent() {
   const name = document.getElementById('registerName').value.trim();
   const nameEn = document.getElementById('registerNameEn')?.value.trim() || '';
