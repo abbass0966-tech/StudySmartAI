@@ -2460,12 +2460,17 @@ function translateStudyAppText(root=document.body){
 }
 function applyStudyAppLanguage(language,save=true){
   const lang=language==='en'?'en':'ar';
-  if(save)localStorage.setItem('studyAppLanguage',lang);
-  document.documentElement.lang=lang;
-  document.documentElement.dir=lang==='en'?'ltr':'rtl';
-  const selector=document.getElementById('appLanguageSelect');if(selector)selector.value=lang;
-  if(lang==='en')translateStudyAppText();
-  else location.reload();
+  try {
+    if(save) localStorage.setItem('studyAppLanguage',lang);
+    document.documentElement.lang=lang;
+    document.documentElement.dir=lang==='en'?'ltr':'rtl';
+    // Reload from the original Arabic source so switching in either direction
+    // never leaves a mixture of previously translated and untranslated text.
+    location.reload();
+  } catch(error) {
+    console.error('Could not apply app language:',error);
+    alert('تعذر تطبيق اللغة. تحقق من إعدادات التخزين في المتصفح ثم حاول مجدداً.');
+  }
 }
 
 function buildStudentLayout() {
@@ -2759,7 +2764,7 @@ studentPages.settings.append(settingsCard);
   studentPages.profile.append(profileCard);
   const settingsInfo = document.createElement('div');
   settingsInfo.className = 'settings-card';
-  settingsInfo.innerHTML = '<h3>إعدادات التطبيق</h3><div class="settings-field"><label for="appLanguageSelect">لغة التطبيق / App language</label><select id="appLanguageSelect"><option value="ar">العربية</option><option value="en">English</option></select></div><p class="small">اختر لغة واجهة التطبيق. يمكنك تغييرها في أي وقت.</p><p class="small">يمكنك أيضاً ضبط لغة الناتج ومستوى الامتحان وعدد الأسئلة من إعدادات الدراسة.</p><button type="button" class="secondary" id="openStudySettings">ضبط إعدادات الدراسة</button>';
+  settingsInfo.innerHTML = '<h3>إعدادات التطبيق</h3><div class="settings-field"><label for="appLanguageSelect">لغة التطبيق / App language</label><select id="appLanguageSelect"><option value="ar">العربية</option><option value="en">English</option></select></div><button type="button" class="primary" id="applyAppLanguageBtn" style="width:100%;margin-top:10px">تطبيق اللغة</button><p class="small">اختر لغة واجهة التطبيق ثم اضغط تطبيق اللغة.</p><p class="small">يمكنك أيضاً ضبط لغة الناتج ومستوى الامتحان وعدد الأسئلة من إعدادات الدراسة.</p><button type="button" class="secondary" id="openStudySettings">ضبط إعدادات الدراسة</button>';
   settingsInfo.querySelector('button').addEventListener('click', () => {
     const settings = studentPages.settings.querySelector('.settings-card');
     settings.scrollIntoView({behavior:'smooth',block:'start'});
@@ -2768,7 +2773,10 @@ studentPages.settings.append(settingsCard);
   const appLanguageSelect=document.getElementById('appLanguageSelect');
   if(appLanguageSelect){
     appLanguageSelect.value=getStudyAppLanguage();
-    appLanguageSelect.addEventListener('change',()=>applyStudyAppLanguage(appLanguageSelect.value));
+    const applyLanguageButton=document.getElementById('applyAppLanguageBtn');
+    if(applyLanguageButton){
+      applyLanguageButton.addEventListener('click',()=>applyStudyAppLanguage(appLanguageSelect.value));
+    }
   }
 
 
