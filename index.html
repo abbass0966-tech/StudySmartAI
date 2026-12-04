@@ -1281,122 +1281,141 @@ function splitTextIntoChunks(text, maxChars = 8000) {
 async function callWorker(action) {
 const selected = getSelectedText();
 const chunks = splitTextIntoChunks(selected.text, 6000);
-
-if (!chunks.length) {
-throw new Error('لا يوجد محتوى لتحليله.');
-}
+if (!chunks.length) throw new Error('لا يوجد محتوى لتحليله.');
 
 const language = getStudyAppLanguage()==='en' ? 'English' : 'Arabic';
 const languageSelect=document.getElementById('language');
-if(languageSelect)languageSelect.value=language;
+if(languageSelect) languageSelect.value=language;
 const difficulty = document.getElementById('difficulty').value;
-const totalCount = Number(
-document.getElementById('questionCount').value
-);
+const totalCount = Math.min(50, Math.max(1, Number(document.getElementById('questionCount').value) || 10));
 
-async function sendChunk(text, count) {
-const response = await fetch(WORKER_URL, {
-method: 'POST',
-headers: {
-'Content-Type': 'text/plain',
-'Authorization': 'Bearer ' + studentToken
-},
-body: JSON.stringify({
-  action,
-  track: selectedTrack,
-  text,
-  language,
-  count,
-  difficulty
-})
-});
-
-let data;
-
-try {
-  data = await response.json();
-} catch (e) {
-  throw new Error('وصل رد غير مفهوم من الخادم.');
+async function sendChunk(requestAction, text, count, outputType) {
+  const response = await fetch(WORKER_URL, {
+    method: 'POST',
+    headers: {'Content-Type':'text/plain','Authorization':'Bearer '+studentToken},
+    body: JSON.stringify({
+      action: requestAction,
+      track: selectedTrack,
+      text,
+      language,
+      count,
+      difficulty,
+      output_type: outputType
+    })
+  });
+  let data;
+  try { data = await response.json(); }
+  catch (e) { throw new Error('وصل رد غير مفهوم من الخادم.'); }
+  if (!response.ok || data.error || data.success === false) {
+    throw new Error(data.details || data.error || data.message || ('خطأ بالخادم: '+response.status));
+  }
+  if (data.result === undefined) throw new Error('الخادم لم يُرجع نتيجة متوقعة.');
+  return data.result;
 }
 
-if (!response.ok || data.error || data.success === false) {
-  throw new Error(
-    data.details || data.error || data.message ||
-    ('خطأ بالخادم: ' + response.status)
-  );
+async function mapLimited(items, limit, task) {
+  const output = new Array(items.length);
+  let next = 0;
+  async function runner() {
+    while (true) {
+      const index = next++;
+      if (index >= items.length) return;
+      output[index] = await task(items[index], index);
+    }
+  }
+  await Promise.all(Array.from({length:Math.min(limit,items.length)},()=>runner()));
+  return output;
 }
 
-if (data.result === undefined) {
-  throw new Error('الخادم لم يُرجع نتيجة متوقعة.');
+function parseQuestions(result) {
+  const parsed = result && typeof result === 'object' ? result : extractJSON(result);
+  const arr = Array.isArray(parsed) ? parsed : parsed.questions;
+  if (!Array.isArray(arr)) throw new Error('تعذر قراءة أسئلة الامتحان.');
+  return arr;
 }
 
-return data.result;
+function allocateCounts(items, total) {
+  if (!items.length) return [];
+  const weights = items.map(item=>Math.max(1, Number(item.weight)||1));
+  const minimum = items.length <= total ? 1 : 0;
+  const remaining = Math.max(0,total-minimum*items.length);
+  const sum = weights.reduce((a,b)=>a+b,0);
+  const raw = weights.map(w=>remaining*w/sum);
+  const counts = raw.map(v=>Math.floor(v)+minimum);
+  let left = total-counts.reduce((a,b)=>a+b,0);
+  const order = raw.map((v,i)=>({i,frac:v-Math.floor(v)})).sort((a,b)=>b.frac-a.frac);
+  for(let i=0;i<left;i++) counts[order[i%order.length].i]++;
+  return counts;
+}
 
+function pickEvenly(items, count) {
+  if (count >= items.length) return items.slice();
+  if (count <= 0) return [];
+  if (count === 1) return [items[Math.floor((items.length-1)/2)]];
+  const picked=[];
+  for(let i=0;i<count;i++) picked.push(items[Math.round(i*(items.length-1)/(count-1))]);
+  return picked;
 }
 
 if (action === 'summary' || action === 'explain') {
-const results = [];
+  const notes = await mapLimited(chunks, 2, async (chunk, i) => {
+    setAIStatus(language==='English'
+      ? 'Analyzing part '+(i+1)+' of '+chunks.length+'...'
+      : 'جارٍ تحليل الجزء '+(i+1)+' من '+chunks.length+'...');
+    return String(await sendChunk(action, chunk, 10));
+  });
 
-for (let i = 0; i < chunks.length; i++) {
-  setAIStatus(getStudyAppLanguage()==='en'
-    ? 'Analyzing part ' + (i + 1) + ' of ' + chunks.length + '...'
-    : 'جارٍ تحليل الجزء ' + (i + 1) + ' من ' + chunks.length + '...');
-
-  const result = await sendChunk(chunks[i], 10);
-  results.push(String(result));
-
-  if (i < chunks.length - 1) {
-    await new Promise(resolve => setTimeout(resolve, 1000));
+  // Hierarchical synthesis prevents a single oversized final request.
+  let level = notes.map((note,i)=>'PART '+(i+1)+':\n'+note);
+  let round = 1;
+  while (level.length > 1) {
+    const groups=[];
+    for(let i=0;i<level.length;i+=4) groups.push(level.slice(i,i+4));
+    level = await mapLimited(groups, 2, async (group, i) => {
+      setAIStatus(language==='English'
+        ? 'Connecting analyzed sections — merge round '+round+' ('+(i+1)+'/'+groups.length+')...'
+        : 'جارٍ ربط الأجزاء وتحويلها إلى '+(action==='summary'?'ملخص':'شرح')+' مترابط — مرحلة الدمج '+round+' ('+(i+1)+'/'+groups.length+')...');
+      return String(await sendChunk('synthesize_notes', group.join('\n\n━━━━━━━━━━━━━━\n\n'), 10, action));
+    });
+    round++;
   }
-}
-
-return {
-  data: {
-    success: true,
-    action,
-    result: results.join('\n\n━━━━━━━━━━━━━━\n\n')
-  },
-  warning: getStudyAppLanguage()==='en' ? 'The full lecture was processed in ' + chunks.length + ' parts.' : 'تم تحليل المحاضرة كاملة عبر ' + chunks.length + ' أجزاء.'
-};
-
+  return {
+    data:{success:true,action,result:level[0]},
+    warning: language==='English'
+      ? 'All '+chunks.length+' source sections were analyzed and then organized into one connected result.'
+      : 'تمت مراجعة جميع أجزاء المحاضرة ('+chunks.length+' جزءاً) ثم ربط نتائجها في نتيجة واحدة منظمة.'
+  };
 }
 
 if (action === 'exam' || action === 'quiz') {
-
-  const selectedText = chunks.join('\n\n').slice(0, 20000);
-
-  setAIStatus('جارٍ إنشاء الأسئلة...');
-
-  const result = await sendChunk(selectedText, totalCount);
-
-  const parsed = typeof result === 'object'
-    ? result
-    : extractJSON(result);
-
-  const arr = Array.isArray(parsed)
-    ? parsed
-    : parsed.questions;
-
-  if (!Array.isArray(arr) || !arr.length) {
-    throw new Error('تعذر قراءة أسئلة الامتحان.');
+  // Every source chunk is included; groups keep individual requests at a manageable size.
+  const groups=[];
+  for(let i=0;i<chunks.length;i+=3) {
+    const parts=chunks.slice(i,i+3);
+    groups.push({text:parts.join('\n\n'),weight:parts.reduce((n,p)=>n+p.length,0)});
   }
-
+  const counts = groups.length <= totalCount ? allocateCounts(groups,totalCount) : groups.map(()=>1);
+  setAIStatus(language==='English'
+    ? 'Reviewing all '+chunks.length+' lecture sections for balanced questions...'
+    : 'جارٍ مراجعة جميع أجزاء المحاضرة ('+chunks.length+' جزءاً) لتوزيع الأسئلة بعدالة...');
+  const candidateSets = await mapLimited(groups, 2, async (group,i) => {
+    const result=await sendChunk(action,group.text,counts[i]);
+    return parseQuestions(result);
+  });
+  let candidates=candidateSets.flat();
+  if(groups.length > totalCount) candidates=pickEvenly(candidates,totalCount);
+  candidates=candidates.slice(0,totalCount);
+  if(!candidates.length) throw new Error('لم يتم إنشاء أسئلة صالحة من محتوى المحاضرة.');
   return {
-    data: {
-      success: true,
-      action,
-      result: JSON.stringify({
-        questions: arr.slice(0, totalCount)
-      })
-    },
-    warning: 'تم إنشاء الامتحان في طلب واحد.'
+    data:{success:true,action,result:JSON.stringify({questions:candidates})},
+    warning: language==='English'
+      ? 'All '+chunks.length+' lecture sections were sent for review. '+candidates.length+' questions were selected from across the lecture.'
+      : 'تمت مراجعة جميع أجزاء المحاضرة، واختيار '+candidates.length+' سؤالاً موزعاً على محتواها. العدد المحدد للأسئلة لا يسمح بسؤال عن كل تفصيلة.'
   };
-
 }
 
 throw new Error('نوع العملية غير مدعوم.');
-  }
-
+}
 function toggleButtons(disabled){
   ['summaryBtn','explainBtn','examBtn','comprehensiveExamBtn'].forEach(id=>{
     const btn = document.getElementById(id);
@@ -1445,216 +1464,107 @@ async function generateAIExam(){navigateStudentPage('createExam');toggleButtons(
 async function generateComprehensiveExam(){
   navigateStudentPage('comprehensive');
   toggleButtons(true);
-  document.getElementById('result').textContent = '';
-  setAIStatus('جارٍ تجهيز جميع المحاضرات لإنشاء الامتحان الشامل...');
-
+  document.getElementById('result').textContent='';
+  setAIStatus('جارٍ تجهيز جميع المحاضرات ومراجعة كل أجزائها...');
   try{
-    if(!lessons.length){
-      throw new Error('لا توجد محاضرات محفوظة. أضف محاضرات أولاً.');
-    }
-
-    const allChunks = [];
+    if(!lessons.length) throw new Error('لا توجد محاضرات محفوظة. أضف محاضرات أولاً.');
+    const language=getStudyAppLanguage()==='en'?'English':'Arabic';
+    const difficulty=document.getElementById('difficulty').value;
+    const totalCount=Math.min(50,Math.max(1,Number(document.getElementById('questionCount').value)||10));
+    const allGroups=[];
+    const lectureNames=[];
 
     lessons.forEach(lesson=>{
-      const text = contents[lesson];
-
-      if(text && text.trim()){
-        const parts = splitTextIntoChunks(
-          'عنوان المحاضرة: ' + lesson + '\n' + text,
-          3000
-        );
-
-        parts.forEach(part=>{
-          allChunks.push({
-            lesson: lesson,
-            text: part
-          });
-        });
+      const sourceText=contents[lesson];
+      if(!sourceText || !String(sourceText).trim()) return;
+      lectureNames.push(lesson);
+      const parts=splitTextIntoChunks('عنوان المحاضرة: '+lesson+'\n'+sourceText,3000);
+      for(let i=0;i<parts.length;i+=3){
+        const groupParts=parts.slice(i,i+3);
+        allGroups.push({lesson,text:groupParts.join('\n\n'),weight:groupParts.reduce((n,p)=>n+p.length,0)});
       }
     });
+    if(!allGroups.length) throw new Error('لا توجد نصوص محفوظة في المحاضرات.');
 
-    if(!allChunks.length){
-      throw new Error('لا توجد نصوص محفوظة في المحاضرات.');
+    function allocateCounts(items,total){
+      const weights=items.map(x=>Math.max(1,x.weight||1));
+      const minimum=items.length<=total?1:0;
+      const remaining=Math.max(0,total-minimum*items.length);
+      const sum=weights.reduce((a,b)=>a+b,0);
+      const raw=weights.map(w=>remaining*w/sum);
+      const counts=raw.map(v=>Math.floor(v)+minimum);
+      let left=total-counts.reduce((a,b)=>a+b,0);
+      const order=raw.map((v,i)=>({i,frac:v-Math.floor(v)})).sort((a,b)=>b.frac-a.frac);
+      for(let i=0;i<left;i++) counts[order[i%order.length].i]++;
+      return counts;
+    }
+    function parseQuestions(result){
+      const parsed=typeof result==='object'?result:extractJSON(result);
+      const arr=Array.isArray(parsed)?parsed:parsed.questions;
+      if(!Array.isArray(arr)) throw new Error('تعذر قراءة أسئلة المحاضرة.');
+      return arr;
+    }
+    async function mapLimited(items,limit,task){
+      const output=new Array(items.length);let next=0;
+      async function runner(){while(true){const i=next++;if(i>=items.length)return;output[i]=await task(items[i],i);}}
+      await Promise.all(Array.from({length:Math.min(limit,items.length)},()=>runner()));
+      return output;
+    }
+    function pickEvenly(items,count){
+      if(count>=items.length)return items.slice();
+      if(count<=0)return [];
+      if(count===1)return [items[Math.floor((items.length-1)/2)]];
+      return Array.from({length:count},(_,i)=>items[Math.round(i*(items.length-1)/(count-1))]);
     }
 
-    const language = document.getElementById('language').value;
-    const difficulty = document.getElementById('difficulty').value;
-    const totalCount = Number(
-      document.getElementById('questionCount').value
-    );
-
-    const selectedIndexes = [];
-
-    const lectureNames = [...new Set(
-      allChunks.map(item=>item.lesson)
-    )];
-
-    lectureNames.forEach(name=>{
-      const index = allChunks.findIndex(
-        item=>item.lesson === name
-      );
-
-      if(index >= 0) selectedIndexes.push(index);
-    });
-
-    const targetChunks = Math.min(
-      allChunks.length,
-      Math.max(totalCount, selectedIndexes.length)
-    );
-
-    const remaining = allChunks
-      .map((item,index)=>index)
-      .filter(index=>!selectedIndexes.includes(index));
-
-    const needed = targetChunks - selectedIndexes.length;
-
-    for(let i=0;i<needed;i++){
-      const position = Math.floor(
-        i * (remaining.length - 1) / Math.max(1, needed - 1)
-      );
-
-      selectedIndexes.push(remaining[position]);
-    }
-
-    selectedIndexes.sort((a,b)=>a-b);
-
-    const questions = [];
-    const actualCount = Math.max(
-      totalCount,
-      selectedIndexes.length
-    );
-
-    const baseCount = Math.floor(
-      actualCount / selectedIndexes.length
-    );
-
-    const remainder = actualCount % selectedIndexes.length;
-
-    for(let i=0;i<selectedIndexes.length;i++){
-
-      const count = baseCount + (i < remainder ? 1 : 0);
-      const chunk = allChunks[selectedIndexes[i]];
-
-      setAIStatus(
-        'جارٍ إنشاء الامتحان الشامل من الجزء ' +
-        (i+1) + ' من ' + selectedIndexes.length +
-        '\nالمحاضرة: ' + chunk.lesson
-      );
-
-      const response = await fetch(WORKER_URL,{
-        method:'POST',
-        headers:{
-          'Content-Type':'text/plain',
-          'Authorization':'Bearer ' + studentToken
-        },
-        body:JSON.stringify({
-          action:'exam',
-          text:chunk.text,
-          language:language,
-          count:count,
-          difficulty:difficulty
-        })
+    const groupCounts=allGroups.length<=totalCount?allocateCounts(allGroups,totalCount):allGroups.map(()=>1);
+    const groupedCandidates=await mapLimited(allGroups,2,async(group,i)=>{
+      setAIStatus('جارٍ مراجعة الجزء '+(i+1)+' من '+allGroups.length+'\nالمحاضرة: '+group.lesson);
+      const response=await fetch(WORKER_URL,{
+        method:'POST',headers:{'Content-Type':'text/plain','Authorization':'Bearer '+studentToken},
+        body:JSON.stringify({action:'exam',track:selectedTrack,text:group.text,language,difficulty,count:groupCounts[i]})
       });
-
-      let data;
-
-      try{
-        data = await response.json();
-      }catch(e){
-        throw new Error('وصل رد غير مفهوم من الخادم.');
-      }
-
-      if(!response.ok || data.error || data.success === false){
-        throw new Error(
-          data.details || data.error || data.message ||
-          ('خطأ بالخادم: ' + response.status)
-        );
-      }
-
-      if(data.result === undefined){
-        throw new Error('الخادم لم يُرجع أسئلة.');
-      }
-
-      const parsed = typeof data.result === 'object'
-        ? data.result
-        : extractJSON(data.result);
-
-      const arr = Array.isArray(parsed)
-        ? parsed
-        : parsed.questions;
-
-      if(!Array.isArray(arr)){
-        throw new Error('تعذر قراءة أسئلة المحاضرة: ' + chunk.lesson);
-      }
-
-      questions.push(...arr.map(q=>({
-  ...q,
-  _sourceLesson: chunk.lesson
-})));
-
-      if(i < selectedIndexes.length - 1){
-        await new Promise(resolve=>setTimeout(resolve,1000));
-      }
-    }
-
-    currentQuestions = questions.map(q=>{
-      const opts = q.options || q.o || q.choices;
-
-      let ans = q.answer ?? q.a ?? q.correctAnswer ?? q.correct;
-
-      if(typeof ans === 'string' && /^[A-D]$/i.test(ans.trim())){
-        ans = ans.trim().toUpperCase().charCodeAt(0)-65;
-      }
-
-      return {
-        q:String(q.question || q.q || ''),
-        o:Array.isArray(opts) ? opts.map(String) : [],
-        a:Number(ans),
-        e:String(q.explanation || q.e || ''),
-        sourceLesson: q._sourceLesson || 'غير محددة'
-      };
-    }).filter(q=>
-      q.q &&
-      q.o.length >= 2 &&
-      Number.isInteger(q.a) &&
-      q.a >= 0 &&
-      q.a < q.o.length
-    ).slice(0,actualCount);
-
-    if(!currentQuestions.length){
-      throw new Error('لم يتم إنشاء أسئلة صالحة.');
-    }
-
-    document.getElementById('examNote').textContent =
-      'امتحان شامل من جميع المحاضرات المحفوظة.';
-
-    renderExam();
-
-    document.getElementById('examPanel').classList.remove('hidden');
-
-    document.getElementById('result').textContent =
-      'تم إنشاء الامتحان الشامل بنجاح.';
-
-    setAIStatus(
-      'تم إنشاء ' + currentQuestions.length +
-      ' سؤالاً من ' + lectureNames.length +
-      ' محاضرة بنجاح.',
-      'ok'
-    );
-
-    document.getElementById('examPanel').scrollIntoView({
-      behavior:'smooth'
+      let data;try{data=await response.json();}catch(e){throw new Error('وصل رد غير مفهوم من الخادم.');}
+      if(!response.ok||data.error||data.success===false) throw new Error(data.details||data.error||data.message||('خطأ بالخادم: '+response.status));
+      if(data.result===undefined) throw new Error('الخادم لم يُرجع أسئلة.');
+      return parseQuestions(data.result).map(q=>({...q,_sourceLesson:group.lesson}));
     });
 
-  }catch(err){
-    setAIStatus(
-      'تعذر إنشاء الامتحان الشامل: ' + err.message,
-      'error'
-    );
-  }finally{
-    toggleButtons(false);
-  }
-      }
+    const candidatesByLecture=new Map();
+    groupedCandidates.flat().forEach(q=>{
+      const key=q._sourceLesson||'غير محددة';
+      if(!candidatesByLecture.has(key)) candidatesByLecture.set(key,[]);
+      candidatesByLecture.get(key).push(q);
+    });
+    const availableLectures=lectureNames.filter(name=>(candidatesByLecture.get(name)||[]).length);
+    let selectedQuestions=[];
+    if(availableLectures.length<=totalCount){
+      const weights=availableLectures.map(name=>({weight:allGroups.filter(g=>g.lesson===name).length}));
+      const quotas=allocateCounts(weights,totalCount);
+      availableLectures.forEach((name,i)=>selectedQuestions.push(...pickEvenly(candidatesByLecture.get(name)||[],quotas[i])));
+    }else{
+      const chosenLectures=pickEvenly(availableLectures,totalCount);
+      chosenLectures.forEach(name=>selectedQuestions.push(...pickEvenly(candidatesByLecture.get(name)||[],1)));
+    }
+    if(selectedQuestions.length>totalCount) selectedQuestions=pickEvenly(selectedQuestions,totalCount);
+
+    currentQuestions=selectedQuestions.map(q=>{
+      const opts=q.options||q.o||q.choices;
+      let ans=q.answer??q.a??q.correctAnswer??q.correct;
+      if(typeof ans==='string'&&/^[A-D]$/i.test(ans.trim())) ans=ans.trim().toUpperCase().charCodeAt(0)-65;
+      return {q:String(q.question||q.q||''),o:Array.isArray(opts)?opts.map(String):[],a:Number(ans),e:String(q.explanation||q.e||''),sourceLesson:q._sourceLesson||'غير محددة'};
+    }).filter(q=>q.q&&q.o.length>=2&&Number.isInteger(q.a)&&q.a>=0&&q.a<q.o.length).slice(0,totalCount);
+    if(!currentQuestions.length) throw new Error('لم يتم إنشاء أسئلة صالحة.');
+
+    document.getElementById('examNote').textContent='امتحان شامل بعد مراجعة جميع أجزاء المحاضرات المحفوظة.';
+    renderExam();
+    document.getElementById('examPanel').classList.remove('hidden');
+    document.getElementById('result').textContent='تم إنشاء الامتحان الشامل.';
+    setAIStatus('تمت مراجعة '+allGroups.length+' مجموعة محتوى من '+lectureNames.length+' محاضرة، وإنشاء '+currentQuestions.length+' سؤالاً. '+(currentQuestions.length<totalCount?'عدد الأسئلة الصالحة أقل من العدد المطلوب؛ راجع المحاضرات وحاول مجدداً.':'تم توزيع الأسئلة على المحاضرات قدر الإمكان.'),'ok');
+    document.getElementById('examPanel').scrollIntoView({behavior:'smooth'});
+  }catch(err){setAIStatus('تعذر إنشاء الامتحان الشامل: '+err.message,'error');}
+  finally{toggleButtons(false);}
+}
   let currentQuestionIndex = 0;
 let examTime = 20 * 60;
 let examTimerInterval = null;
