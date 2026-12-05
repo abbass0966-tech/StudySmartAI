@@ -3571,8 +3571,8 @@ studentPages.subscription.append(subscriptionCard);
 function studySubEscape(value){return String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));}
 
 function renderStudySubPaymentDetails(){
-  const method=document.getElementById('studySubMethod')?.value||'bankak';
-  const box=document.getElementById('studySubPaymentDetails');
+  const method=subscriptionCard.querySelector('#studySubMethod')?.value||'bankak';
+  const box=subscriptionCard.querySelector('#studySubPaymentDetails');
   if(!box)return;
   const details={
     bankak:{name:enUI?'Bankak':'بنكك',account:'3575906'},
@@ -3585,7 +3585,7 @@ function renderStudySubPaymentDetails(){
     '<p class="small" style="margin:7px 0">'+(enUI?'Official WhatsApp contact:':'رقم التواصل الرسمي عبر واتساب:')+' <b dir="ltr">0117650701</b></p>'+
     '<p class="small" style="margin:7px 0;color:#8a4b08">'+(enUI?'Please verify the recipient name before transferring.':'تأكد من ظهور اسم صاحب الحساب بصورة صحيحة قبل تأكيد التحويل.')+'</p>';
 }
-document.getElementById('studySubMethod')?.addEventListener('change',renderStudySubPaymentDetails);
+subscriptionCard.querySelector('#studySubMethod')?.addEventListener('change',renderStudySubPaymentDetails);
 renderStudySubPaymentDetails();
 let studySubSelectedPlan = '';
 async function loadStudySubscriptionPage(){
@@ -3632,7 +3632,7 @@ async function loadStudySubscriptionPage(){
   }
 }
 
-document.getElementById('studySubscriptionPaymentForm').addEventListener('submit',async event=>{
+subscriptionCard.querySelector('#studySubscriptionPaymentForm')?.addEventListener('submit',async event=>{
   event.preventDefault();
   const btn=document.getElementById('studySubSubmitBtn'),msg=document.getElementById('studySubPaymentMessage');
   const reference=document.getElementById('studySubReference').value.trim();
@@ -3669,7 +3669,7 @@ async function loadStudySubscriptionAdminPayments(){
     }));
   }catch(error){box.textContent=studyLanguageSafeError(error,'تعذر تحميل طلبات الدفع.','Could not load payment requests.');}
 }
-document.getElementById('studySubRefreshAdmin').addEventListener('click',loadStudySubscriptionAdminPayments);
+subscriptionCard.querySelector('#studySubRefreshAdmin')?.addEventListener('click',loadStudySubscriptionAdminPayments);
 
   // المساعد الطبي والصيدلاني - واجهة مستقلة مع حفظ المحادثة محلياً
   const medicalCard = document.createElement('div');
