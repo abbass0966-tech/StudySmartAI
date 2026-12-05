@@ -598,17 +598,29 @@ body:has(#studentAppShell:not([hidden])) > header {
     اختر المسار المناسب لك لتخصيص أدوات Study Smart AI حسب تخصصك.
   </p>
 
-  <div class="row">
-    <button onclick="selectTrack('medicine')">
-      🩺 الطب البشري
-    </button>
-
-    <button class="secondary" onclick="selectTrack('nursing')">
-      👨‍⚕️ التمريض
-    </button>
+  <label class="field" for="studyTrackSelect">التخصص الدراسي</label>
+  <select id="studyTrackSelect" onchange="selectTrack(this.value)">
+    <option value="">اختر تخصصك الدراسي</option>
+    <option value="medicine">🩺 الطب البشري</option>
+    <option value="nursing">👨‍⚕️ التمريض</option>
+    <option value="pharmacy">💊 الصيدلة</option>
+    <option value="medical_laboratory">🧪 المختبرات الطبية</option>
+    <option value="dentistry">🦷 طب الأسنان</option>
+    <option value="radiology">🩻 الأشعة والتصوير الطبي</option>
+    <option value="physiotherapy">🏃 العلاج الطبيعي</option>
+    <option value="public_health">🌍 الصحة العامة</option>
+    <option value="midwifery">🤱 القبالة</option>
+    <option value="anesthesia_critical_care">🫀 التخدير والعناية المكثفة</option>
+    <option value="clinical_nutrition">🥗 التغذية العلاجية</option>
+    <option value="veterinary_medicine">🐾 الطب البيطري</option>
+    <option value="other">➕ تخصص آخر</option>
+  </select>
+  <div id="customTrackWrap" hidden style="margin-top:10px">
+    <label class="field" for="customTrackName">اكتب اسم تخصصك</label>
+    <input id="customTrackName" type="text" maxlength="80" placeholder="مثال: العلاج الوظيفي أو السمع والتخاطب">
+    <button type="button" class="secondary" onclick="saveCustomTrack()">حفظ التخصص</button>
   </div>
-
-  <p id="trackStatus" class="small"></p>
+  <p id="trackStatus" class="small" aria-live="polite"></p>
   </section>
 <section class="card" hidden><h2>إضافة محاضرة</h2><p class="small">يدعم ملفات PDF وTXT وPowerPoint (PPT وPPTX) وWord (DOCX) والصور (JPG وPNG) مع استخراج النص عبر OCR. يلزم الإنترنت لتحميل المكتبات واستخدام خدمات Gemini.</p><input id="fileInput" type="file" accept=".pdf,.txt,.pptx,.ppt,.docx,.jpg,.jpeg,.png,application/pdf,text/plain,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png"><div id="uploadStatus" class="small" aria-live="polite"></div></section>
 <section class="card" hidden>
@@ -786,27 +798,88 @@ let lessons=[];let contents={};let lessonTitlesEn={};let lessonContentsEn={};try
 let selectedLesson=null,currentQuestions=[],examGraded=false;
   let selectedTrack = localStorage.getItem('studyTrack') || '';
 
-function selectTrack(track){
+const studyTrackLabels = {
+  medicine: 'الطب البشري', nursing: 'التمريض', pharmacy: 'الصيدلة',
+  medical_laboratory: 'المختبرات الطبية', dentistry: 'طب الأسنان',
+  radiology: 'الأشعة والتصوير الطبي', physiotherapy: 'العلاج الطبيعي',
+  public_health: 'الصحة العامة', midwifery: 'القبالة',
+  anesthesia_critical_care: 'التخدير والعناية المكثفة',
+  clinical_nutrition: 'التغذية العلاجية', veterinary_medicine: 'الطب البيطري'
+};
 
-  if(track !== 'medicine' && track !== 'nursing'){
+async function selectTrack(track, persist = true) {
+  const status = document.getElementById('trackStatus');
+  const customWrap = document.getElementById('customTrackWrap');
+  const customInput = document.getElementById('customTrackName');
+  const select = document.getElementById('studyTrackSelect');
+  if (customWrap) customWrap.hidden = track !== 'other';
+  if (track === 'other') {
+    if (selectedTrack.startsWith('other:') && customInput) customInput.value = selectedTrack.slice(6);
+    if (status) status.textContent = 'اكتب اسم تخصصك ثم اضغط حفظ التخصص.';
     return;
   }
-
+  if (!Object.prototype.hasOwnProperty.call(studyTrackLabels, track)) return;
   selectedTrack = track;
-
   localStorage.setItem('studyTrack', track);
-
-  document.getElementById('trackStatus').textContent =
-    track === 'medicine'
-    ? 'التخصص المختار: الطب البشري 🩺'
-    : 'التخصص المختار: التمريض 👨‍⚕️';
+  if (select) select.value = track;
+  if (status) status.textContent = 'التخصص المختار: ' + studyTrackLabels[track] + ' ✓';
+  if (persist && studentToken) {
+    try {
+      await cloudRequest('update_track', { track });
+      if (currentStudent) currentStudent.track = track;
+      if (typeof updateStudentProfile === 'function') updateStudentProfile();
+    } catch (error) {
+      if (status) status.textContent = 'تعذر حفظ التخصص على الحساب: ' + (error.message || 'حاول مجدداً');
+    }
+  }
 }
 
-function loadSelectedTrack(){
-
-  if(selectedTrack){
-    selectTrack(selectedTrack);
+async function saveCustomTrack() {
+  const input = document.getElementById('customTrackName');
+  const status = document.getElementById('trackStatus');
+  const name = String(input?.value || '').trim().replace(/\s+/g, ' ');
+  if (name.length < 2 || name.length > 80) {
+    if (status) status.textContent = 'اكتب اسم التخصص بين حرفين و80 حرفاً.';
+    return;
   }
+  const track = 'other:' + name;
+  selectedTrack = track;
+  localStorage.setItem('studyTrack', track);
+  if (status) status.textContent = 'جارٍ حفظ تخصص: ' + name + '…';
+  if (studentToken) {
+    try {
+      await cloudRequest('update_track', { track });
+      if (currentStudent) currentStudent.track = track;
+      if (typeof updateStudentProfile === 'function') updateStudentProfile();
+      if (status) status.textContent = 'تم حفظ التخصص: ' + name + ' ✓';
+    } catch (error) {
+      if (status) status.textContent = 'تعذر حفظ التخصص على الحساب: ' + (error.message || 'حاول مجدداً');
+    }
+  } else if (status) status.textContent = 'تم حفظ التخصص على هذا الجهاز: ' + name + ' ✓';
+}
+
+function syncStudentTrackFromAccount() {
+  const accountTrack = String(currentStudent?.track || '').trim();
+  if (!accountTrack) return;
+  selectedTrack = accountTrack;
+  localStorage.setItem('studyTrack', accountTrack);
+  loadSelectedTrack();
+}
+
+function loadSelectedTrack() {
+  if (!selectedTrack) return;
+  if (selectedTrack.startsWith('other:')) {
+    const select = document.getElementById('studyTrackSelect');
+    const wrap = document.getElementById('customTrackWrap');
+    const input = document.getElementById('customTrackName');
+    if (select) select.value = 'other';
+    if (wrap) wrap.hidden = false;
+    if (input) input.value = selectedTrack.slice(6);
+    const status = document.getElementById('trackStatus');
+    if (status) status.textContent = 'التخصص المختار: ' + selectedTrack.slice(6) + ' ✓';
+    return;
+  }
+  selectTrack(selectedTrack, false);
 }
 
 loadSelectedTrack();
@@ -4118,10 +4191,9 @@ function updateStudentProfile() {
   const profileName = document.getElementById('profileName');
   const profileEmail = document.getElementById('profileEmail');
   const profileTrack = document.getElementById('profileTrack');
-  const track = String(currentStudent?.track || '').toLowerCase();
-  const trackLabel = getStudyAppLanguage()==='en'
-    ? (track==='medicine'?'Medicine':track==='nursing'?'Nursing':'Not specified')
-    : (track==='medicine'?'الطب':track==='nursing'?'التمريض':'غير محدد');
+  const track = String(currentStudent?.track || '').trim();
+  const customTrack = track.startsWith('other:') ? track.slice(6).trim() : '';
+  const trackLabel = customTrack || (getStudyAppLanguage()==='en' ? ({medicine:'Medicine',nursing:'Nursing',pharmacy:'Pharmacy',medical_laboratory:'Medical Laboratory',dentistry:'Dentistry',radiology:'Radiology',physiotherapy:'Physiotherapy',public_health:'Public Health',midwifery:'Midwifery',anesthesia_critical_care:'Anesthesia & Critical Care',clinical_nutrition:'Clinical Nutrition',veterinary_medicine:'Veterinary Medicine'}[track] || 'Not specified') : (studyTrackLabels[track] || 'غير محدد'));
   if (greeting) greeting.textContent = getStudyAppLanguage()==='en' ? 'Welcome, ' + name : 'مرحباً ' + name;
   if (accountName) accountName.textContent = name;
   if (profileName) profileName.textContent = name;
@@ -4293,6 +4365,7 @@ async function loginStudent() {
     const result = await authRequest('login', { email, password });
     studentToken = result.token;
     currentStudent = result.user;
+    syncStudentTrackFromAccount();
     localStorage.setItem('studyAuthToken', studentToken);
     status.textContent = studyLocalized('تم تسجيل الدخول بنجاح.','Signed in successfully.');
     try {
@@ -4715,6 +4788,7 @@ async function restoreStudentSession() {
     }
 
     currentStudent = result.user;
+    syncStudentTrackFromAccount();
 
 try {
   await loadCloudLessons();
