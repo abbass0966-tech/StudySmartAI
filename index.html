@@ -1394,7 +1394,9 @@ async function sendChunk(requestAction, text, count, outputType) {
   try { data = await response.json(); }
   catch (e) { throw new Error('وصل رد غير مفهوم من الخادم.'); }
   if (!response.ok || data.error || data.success === false) {
-    throw new Error(data.details || data.error || data.message || ('خطأ بالخادم: '+response.status));
+    const error = new Error(data.details || data.error || data.message || ('خطأ بالخادم: '+response.status));
+    error.code = data.code || '';
+    throw error;
   }
   if (data.result === undefined) throw new Error('الخادم لم يُرجع نتيجة متوقعة.');
   return data.result;
@@ -1457,12 +1459,20 @@ if (action === 'summary' || action === 'explain') {
   let round = 1;
   while (level.length > 1) {
     const groups=[];
-    for(let i=0;i<level.length;i+=4) groups.push(level.slice(i,i+4));
+    for(let i=0;i<level.length;i+=2) groups.push(level.slice(i,i+2));
     level = await mapLimited(groups, 1, async (group, i) => {
       setAIStatus(language==='English'
         ? 'Connecting analyzed sections — merge round '+round+' ('+(i+1)+'/'+groups.length+')...'
         : 'جارٍ ربط الأجزاء وتحويلها إلى '+(action==='summary'?'ملخص':'شرح')+' مترابط — مرحلة الدمج '+round+' ('+(i+1)+'/'+groups.length+')...');
-      return String(await sendChunk('synthesize_notes', group.join('\n\n━━━━━━━━━━━━━━\n\n'), 10, action));
+      if(group.length===1) return group[0];
+      try {
+        return String(await sendChunk('synthesize_notes', group.join('\n\n━━━━━━━━━━━━━━\n\n'), 10, action));
+      } catch(error) {
+        if(error.code==='MAX_TOKENS') {
+          return group.join('\n\n━━━━━━━━━━━━━━\n\n');
+        }
+        throw error;
+      }
     });
     round++;
   }
@@ -1513,22 +1523,38 @@ async function translateCurrentLesson(){
   if(!selectedLesson || !contents[selectedLesson]){setAIStatus('افتح محاضرة تحتوي على نص أولاً.','error');return;}
   const btn=document.getElementById('translateLessonBtn');
   if(btn)btn.disabled=true;
-  setAIStatus('جارٍ إنشاء ترجمة إنجليزية كاملة للمحاضرة...');
+  setAIStatus('جارٍ تقسيم المحاضرة وترجمتها على مراحل لحماية النص الكامل...');
   try{
-    const source=contents[selectedLesson];
-    const response=await pacedWorkerFetch(WORKER_URL,{method:'POST',headers:{'Content-Type':'text/plain','Authorization':'Bearer '+studentToken},body:JSON.stringify({action:'translate_lesson',text:source,lesson_title:selectedLesson,language:'English',target_language:'English',track:selectedTrack})});
-    const data=await response.json();
-    if(!response.ok||data.success===false||!data.result)throw new Error(data.error||'تعذرت ترجمة المحاضرة.');
-    const translated=typeof data.result==='string'?extractJSON(data.result):data.result;
-    if(!translated||typeof translated.content!=='string'||!translated.content.trim())throw new Error('الترجمة المستلمة غير مكتملة؛ لم يتم حفظ أي تغيير.');
-    lessonTitlesEn[selectedLesson]=String(translated.title||'').trim();
-    lessonContentsEn[selectedLesson]=translated.content;
+    const source=String(contents[selectedLesson]||'');
+    const parts=splitTextIntoChunks(source,3500);
+    if(!parts.length) throw new Error('لا يوجد نص صالح للترجمة.');
+    const translatedParts=[];
+    let translatedTitle='';
+    for(let i=0;i<parts.length;i++){
+      setAIStatus('جارٍ ترجمة الجزء '+(i+1)+' من '+parts.length+'...');
+      const response=await pacedWorkerFetch(WORKER_URL,{
+        method:'POST',
+        headers:{'Content-Type':'text/plain','Authorization':'Bearer '+studentToken},
+        body:JSON.stringify({action:'translate_lesson',text:parts[i],lesson_title:selectedLesson,language:'English',target_language:'English',track:selectedTrack,part_number:i+1,total_parts:parts.length})
+      });
+      let data;
+      try{data=await response.json();}catch(e){throw new Error('وصل رد غير مفهوم أثناء ترجمة الجزء '+(i+1)+'.');}
+      if(!response.ok||data.success===false||!data.result) throw new Error(data.details||data.error||('تعذرت ترجمة الجزء '+(i+1)+'.'));
+      const translated=typeof data.result==='string'?extractJSON(data.result):data.result;
+      if(!translated||typeof translated.content!=='string'||!translated.content.trim()) throw new Error('الترجمة المستلمة للجزء '+(i+1)+' غير مكتملة؛ لم يتم حفظ أي تغيير.');
+      if(i===0) translatedTitle=String(translated.title||'').trim();
+      translatedParts.push(translated.content.trim());
+    }
+    const completeTranslation=translatedParts.join('\n\n');
+    if(!completeTranslation) throw new Error('لم تنتج ترجمة كاملة؛ لم يتم حفظ أي تغيير.');
+    await cloudRequest('save_lesson',{id:currentStudent.id+':'+selectedLesson,title:selectedLesson,content:source,title_en:translatedTitle,content_en:completeTranslation});
+    lessonTitlesEn[selectedLesson]=translatedTitle;
+    lessonContentsEn[selectedLesson]=completeTranslation;
     localStorage.setItem('studyLessonTitlesEn',JSON.stringify(lessonTitlesEn));
     localStorage.setItem('studyLessonContentsEn',JSON.stringify(lessonContentsEn));
-    await cloudRequest('save_lesson',{id:currentStudent.id+':'+selectedLesson,title:selectedLesson,content:source,title_en:lessonTitlesEn[selectedLesson],content_en:lessonContentsEn[selectedLesson]});
-    if(getStudyAppLanguage()==='en')document.getElementById('currentTitle').textContent=lessonTitlesEn[selectedLesson]||selectedLesson;
-    document.getElementById('result').textContent=getStudyAppLanguage()==='en'?lessonContentsEn[selectedLesson]:source;
-    setAIStatus('اكتملت الترجمة الإنجليزية وحُفظت مع المحاضرة الأصلية. راجع المصطلحات الطبية قبل اعتمادها دراسياً.','ok');
+    if(getStudyAppLanguage()==='en')document.getElementById('currentTitle').textContent=translatedTitle||selectedLesson;
+    document.getElementById('result').textContent=getStudyAppLanguage()==='en'?completeTranslation:source;
+    setAIStatus('اكتملت ترجمة جميع الأجزاء ('+parts.length+') وحُفظت مع المحاضرة الأصلية. راجع المصطلحات الطبية قبل اعتمادها دراسياً.','ok');
   }catch(err){setAIStatus('تعذرت ترجمة المحاضرة: '+err.message,'error');}
   finally{if(btn)btn.disabled=false;}
 }
@@ -3688,8 +3714,8 @@ subscriptionCard.querySelector('#studySubRefreshAdmin')?.addEventListener('click
     <div class="medical-upload-row">
       <label class="medical-upload-button" for="medicalCameraInput">${enUI?'📷 Take photo':'📷 تصوير بالكاميرا'}</label>
       <label class="medical-upload-button" for="medicalGalleryInput">${enUI?'🖼️ Choose image':'🖼️ اختيار صورة'}</label>
-      <input id="medicalCameraInput" type="file" accept="image/*" capture="environment" hidden>
-      <input id="medicalGalleryInput" type="file" accept="image/*" hidden>
+      <input id="medicalCameraInput" type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" capture="environment" hidden>
+      <input id="medicalGalleryInput" type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" hidden>
     </div>
     <div class="medical-selected-file small" id="medicalSelectedFile">${enUI?'Attach an image of a lab result, medication package, or prescription.':'يمكنك إرفاق صورة تحليل أو عبوة دواء أو وصفة.'}</div>
     <div class="medical-actions">
@@ -4630,7 +4656,7 @@ function setMedicalImage(file){
   const preview = document.getElementById('medicalImagePreview');
   const label = document.getElementById('medicalSelectedFile');
   if(!file){ medicalSelectedImage = null; preview.hidden = true; preview.textContent = ''; label.textContent = 'يمكنك إرفاق صورة تحليل أو عبوة دواء أو وصفة.'; return; }
-  if(!file.type || !file.type.startsWith('image/')){ alert('يرجى اختيار صورة بصيغة مدعومة.'); return; }
+  if(!['image/jpeg','image/png','image/webp'].includes(file.type)){ alert('الصيغ المدعومة هي JPG وPNG وWebP فقط.'); return; }
   if(file.size > 6 * 1024 * 1024){ alert('حجم الصورة أكبر من 6 ميجابايت. اختر صورة أصغر.'); return; }
   medicalSelectedImage = file;
   label.textContent = 'الصورة المختارة: ' + file.name;
@@ -4731,7 +4757,7 @@ async function sendMedicalQuestion(){
       lecture_title: assistantLectureTitle,
       lecture_content: lectureText.slice(0,30000),
       image: imageData,
-      conversation: medicalChatHistory.slice(-12).map(item => ({role:item.role,content:item.text}))
+      conversation: medicalChatHistory.slice(0,-1).slice(-12).map(item => ({role:item.role,content:item.text}))
     });
     const answer = result.answer || result.response || result.text || result.message || result.result;
     if(!answer) throw new Error(studyLocalized('وصل رد غير مكتمل من الخادم.','The server returned an incomplete response.'));
