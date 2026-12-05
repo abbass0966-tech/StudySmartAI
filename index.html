@@ -3470,7 +3470,7 @@ studentPages.more.append(moreMenu);
     <select id="medicalLectureSelect"><option value="">${enUI?'General question — medical knowledge':'سؤال عام — من المعرفة الطبية'}</option></select>
     <div class="medical-chat" id="medicalChat" aria-live="polite"></div>
     <div id="medicalImagePreview" class="medical-image-preview" hidden></div>
-    <textarea id="medicalQuestion" rows="3" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendMedicalQuestion();}" placeholder="${enUI?'Type your question... e.g. Explain a CBC result or describe this medication.':'اكتب سؤالك هنا... مثال: اشرح لي نتيجة CBC أو ما استخدام هذا الدواء؟'}"></textarea>
+    <textarea id="medicalQuestion" rows="3" placeholder="${enUI?'Type your question... e.g. Explain a CBC result or describe this medication.':'اكتب سؤالك هنا... مثال: اشرح لي نتيجة CBC أو ما استخدام هذا الدواء؟'}"></textarea>
     <div class="medical-upload-row">
       <label class="medical-upload-button" for="medicalCameraInput">${enUI?'📷 Take photo':'📷 تصوير بالكاميرا'}</label>
       <label class="medical-upload-button" for="medicalGalleryInput">${enUI?'🖼️ Choose image':'🖼️ اختيار صورة'}</label>
@@ -3479,7 +3479,7 @@ studentPages.more.append(moreMenu);
     </div>
     <div class="medical-selected-file small" id="medicalSelectedFile">${enUI?'Attach an image of a lab result, medication package, or prescription.':'يمكنك إرفاق صورة تحليل أو عبوة دواء أو وصفة.'}</div>
     <div class="medical-actions">
-      <button type="button" id="medicalSendBtn" onclick="sendMedicalQuestion()">${enUI?'Send question':'إرسال السؤال'}</button>
+      <button type="button" id="medicalSendBtn">${enUI?'Send question':'إرسال السؤال'}</button>
       <button type="button" class="secondary" id="medicalClearBtn">${enUI?'New conversation':'محادثة جديدة'}</button>
     </div>
     <p class="medical-disclaimer">${enUI?'Medical notice: This information is educational and does not constitute a diagnosis or replace a doctor or pharmacist. Do not rely on the assistant alone to choose treatment or doses. Hide patient names and personal details before uploading images. Seek urgent care in emergencies.':'تنبيه طبي: المعلومات للتثقيف والمساعدة الأولية ولا تُعد تشخيصاً أو بديلاً عن الطبيب أو الصيدلي. لا تعتمد على المساعد وحده لتحديد العلاج أو الجرعات. أخفِ اسم المريض وأي بيانات شخصية قبل رفع الصور. في الحالات الطارئة اطلب الرعاية الطبية فوراً.'}</p>
@@ -4465,14 +4465,15 @@ function setupMedicalAssistant(){
   refreshMedicalLectureOptions();
   const camera = document.getElementById('medicalCameraInput');
   const gallery = document.getElementById('medicalGalleryInput');
-  if(camera) camera.addEventListener('change', () => setMedicalImage(camera.files?.[0]));
-  if(gallery) gallery.addEventListener('change', () => setMedicalImage(gallery.files?.[0]));
+  if(camera) camera.onchange = () => setMedicalImage(camera.files?.[0]);
+  if(gallery) gallery.onchange = () => setMedicalImage(gallery.files?.[0]);
+  // Use replaceable event properties so repeated screen setup never stacks send handlers.
   const send = document.getElementById('medicalSendBtn');
-  if(send) send.addEventListener('click', sendMedicalQuestion);
+  if(send) send.onclick = sendMedicalQuestion;
   const question = document.getElementById('medicalQuestion');
-  if(question) question.addEventListener('keydown', event => {
+  if(question) question.onkeydown = event => {
     if(event.key === 'Enter' && !event.shiftKey){ event.preventDefault(); sendMedicalQuestion(); }
-  });
+  };
   const clear = document.getElementById('medicalClearBtn');
   if(clear) clear.addEventListener('click', () => {
     if(!confirm('هل تريد بدء محادثة جديدة ومسح سجل هذه المحادثة من هذا الجهاز؟')) return;
@@ -4482,7 +4483,10 @@ function setupMedicalAssistant(){
   loadMedicalHistory();
 }
 
+let medicalRequestInProgress = false;
 async function sendMedicalQuestion(){
+  // Prevent duplicate clicks/listeners from sending the same question twice.
+  if(medicalRequestInProgress) return;
   const input = document.getElementById('medicalQuestion');
   const send = document.getElementById('medicalSendBtn');
   const status = document.getElementById('medicalStatus');
@@ -4495,6 +4499,7 @@ async function sendMedicalQuestion(){
   const lectureText = lectureTitle ? (appEnglish ? (lessonContentsEn[lectureTitle] || '') : (contents[lectureTitle] || '')) : '';
   const assistantLectureTitle = lectureTitle ? (appEnglish ? lessonTitlesEn[lectureTitle] : lectureTitle) : '';
   if(lectureTitle && !lectureText){ alert(studyLocalized('محتوى المحاضرة المختارة غير متاح حالياً.','The selected lecture content is currently unavailable.')); return; }
+  medicalRequestInProgress = true;
   const userText = prompt || 'يرجى تحليل الصورة المرفقة وشرح ما يظهر فيها.';
   medicalChatHistory.push({role:'user',text:userText + (lectureTitle ? '\nالمحاضرة: ' + lectureTitle : '') + (medicalSelectedImage ? '\n[صورة مرفقة]' : ''),at:Date.now()});
   saveMedicalHistory(); renderMedicalHistory();
@@ -4543,7 +4548,7 @@ async function sendMedicalQuestion(){
     saveMedicalHistory(); renderMedicalHistory();
     if(status){ status.className = 'status error'; status.textContent = studyLocalized('تعذر الحصول على الإجابة حالياً: ','Could not get an answer right now: ') + error.message; }
     if(input) input.value = prompt;
-  }finally{ if(send) send.disabled = false; }
+  }finally{ medicalRequestInProgress = false; if(send) send.disabled = false; }
 }
 
 function showResetPasswordPanel() {
