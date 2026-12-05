@@ -3101,7 +3101,7 @@ if (logoutSection) logoutSection.remove();
 
   const enUI = getStudyAppLanguage()==='en';
   const pageDefinitions = [
-['home',enUI?'Home':'الرئيسية'],['lectures',enUI?'My Lectures':'محاضراتي'],['summary',enUI?'Summary':'تلخيص'],['explain',enUI?'Explain Lesson':'شرح المحاضرة'],['createExam',enUI?'Create Exam':'إنشاء امتحان'],['comprehensive',enUI?'Comprehensive Exam':'امتحان شامل'],['history',enUI?'Exam History':'سجل الامتحانات'],['profile',enUI?'My Profile':'ملفي الشخصي'],['settings',enUI?'Settings':'الإعدادات'],['medicalAssistant',enUI?'Medical & Pharmacy Assistant':'المساعد الطبي والصيدلاني'],['clinicalCases',enUI?'Clinical Cases':'الحالات السريرية'],['professionalExams',enUI?'Professional Exams':'الامتحانات المهنية'],['more',enUI?'More':'المزيد']
+['home',enUI?'Home':'الرئيسية'],['lectures',enUI?'My Lectures':'محاضراتي'],['summary',enUI?'Summary':'تلخيص'],['explain',enUI?'Explain Lesson':'شرح المحاضرة'],['createExam',enUI?'Create Exam':'إنشاء امتحان'],['comprehensive',enUI?'Comprehensive Exam':'امتحان شامل'],['history',enUI?'Exam History':'سجل الامتحانات'],['profile',enUI?'My Profile':'ملفي الشخصي'],['settings',enUI?'Settings':'الإعدادات'],['medicalAssistant',enUI?'Medical & Pharmacy Assistant':'المساعد الطبي والصيدلاني'],['clinicalCases',enUI?'Clinical Cases':'الحالات السريرية'],['professionalExams',enUI?'Professional Exams':'الامتحانات المهنية'],['subscription',enUI?'Subscription':'الاشتراك'],['more',enUI?'More':'المزيد']
 ];
 
 const nav = document.createElement('nav');
@@ -3513,6 +3513,7 @@ moreMenu.className = 'dashboard-shortcuts';
 ['medicalAssistant','🩺 المساعد الطبي والصيدلاني'],
 ['clinicalCases','🩺 الحالات السريرية'],
 ['professionalExams','🎓 الامتحانات المهنية'],
+['subscription',enUI?'⭐ Optional subscription':'⭐ الاشتراك الاختياري'],
 ['summary','📝 تلخيص المحاضرات'],
 ['explain','💡 شرح المحاضرات'],
 ['createExam','✍️ إنشاء امتحان'],
@@ -3529,6 +3530,146 @@ moreMenu.append(button);
 });
 
 studentPages.more.append(moreMenu);
+
+
+// الاشتراك اختياري: تظل المزايا المجانية متاحة ولا يتم قفل أي أداة حالية.
+const subscriptionCard = document.createElement('div');
+subscriptionCard.className = 'profile-card';
+subscriptionCard.id = 'studySubscriptionCard';
+subscriptionCard.innerHTML = `
+  <div style="padding:14px;border-radius:14px;background:#eef6ff;border:1px solid #cfe2fb;margin-bottom:14px">
+    <h3 style="margin:0 0 7px">${enUI?'🟢 Free access remains available':'🟢 الاستخدام المجاني مستمر'}</h3>
+    <p class="small" style="margin:0">${enUI?'You can continue using the current free features. A paid subscription is optional and only adds extra benefits.':'تقدر تواصل استخدام المزايا المجانية الحالية. الاشتراك اختياري، وبضيف مزايا واستخداماً إضافياً فقط.'}</p>
+  </div>
+  <div id="studySubscriptionStatus" class="small" aria-live="polite">${enUI?'Loading your subscription status…':'جارٍ تحميل حالة اشتراكك…'}</div>
+  <h3>${enUI?'Available optional plans':'الباقات الاختيارية'}</h3>
+  <div id="studySubscriptionPlans" class="dashboard-shortcuts"><p class="small">${enUI?'Loading plans…':'جارٍ تحميل الباقات…'}</p></div>
+  <form id="studySubscriptionPaymentForm" style="display:none;margin-top:14px">
+    <h3>${enUI?'Submit a payment reference':'إرسال بيانات التحويل'}</h3>
+    <p class="small">${enUI?'Transfer the amount using the selected method, then enter the transaction reference. Your subscription starts only after an administrator verifies the payment.':'حوّل المبلغ بالطريقة المحددة، وبعدها أدخل رقم العملية. الاشتراك ما بتفعل إلا بعد مراجعة التحويل والتأكد من وصول المبلغ.'}</p>
+    <label class="field" for="studySubMethod">${enUI?'Payment method':'طريقة الدفع'}</label>
+    <select id="studySubMethod" required>
+      <option value="bankak">${enUI?'Bankak':'بنكك'}</option>
+      <option value="fawry">${enUI?'Fawry':'فوري'}</option>
+      <option value="ocash">OCash</option>
+    </select>
+    <div id="studySubPaymentDetails" style="padding:12px;margin:10px 0;border:1px solid #cfe2fb;border-radius:12px;background:#f4f8ff" aria-live="polite"></div>
+    <label class="field" for="studySubReference">${enUI?'Transaction reference number':'رقم العملية'}</label>
+    <input id="studySubReference" required minlength="3" maxlength="120" autocomplete="off" placeholder="${enUI?'Enter transaction reference':'أدخل رقم العملية كما ظهر في الإشعار'}">
+    <button type="submit" id="studySubSubmitBtn">${enUI?'Send for review':'إرسال للمراجعة'}</button>
+    <div id="studySubPaymentMessage" class="status" hidden aria-live="polite"></div>
+  </form>
+  <div id="studySubscriptionAdmin" hidden style="margin-top:20px;border-top:1px solid #e0eaf5;padding-top:16px">
+    <h3>${enUI?'🛠️ Subscription payment review (admin)':'🛠️ مراجعة طلبات الاشتراك (المدير)'}</h3>
+    <div id="studySubAdminMessage" class="small" aria-live="polite"></div>
+    <div id="studySubPendingPayments" class="dashboard-shortcuts"><p class="small">${enUI?'Loading pending payments…':'جارٍ تحميل طلبات الدفع…'}</p></div>
+    <button type="button" class="secondary" id="studySubRefreshAdmin">${enUI?'Refresh requests':'تحديث الطلبات'}</button>
+  </div>
+`;
+studentPages.subscription.append(subscriptionCard);
+
+function studySubEscape(value){return String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));}
+
+function renderStudySubPaymentDetails(){
+  const method=document.getElementById('studySubMethod')?.value||'bankak';
+  const box=document.getElementById('studySubPaymentDetails');
+  if(!box)return;
+  const details={
+    bankak:{name:enUI?'Bankak':'بنكك',account:'3575906'},
+    fawry:{name:enUI?'Fawry':'فوري',account:'51759984'},
+    ocash:{name:'OCash',account:'776350'}
+  }[method]||{name:'Bankak',account:'3575906'};
+  box.innerHTML='<strong>'+studySubEscape((enUI?'Transfer via ':'التحويل عبر ')+details.name)+'</strong>'+
+    '<p class="small" style="margin:7px 0">'+(enUI?'Account number:':'رقم الحساب:')+' <b dir="ltr">'+details.account+'</b></p>'+
+    '<p class="small" style="margin:7px 0">'+(enUI?'Account holder:':'اسم صاحب الحساب:')+' <b>عباس يعقوب عثمان عيسى</b></p>'+
+    '<p class="small" style="margin:7px 0">'+(enUI?'Official WhatsApp contact:':'رقم التواصل الرسمي عبر واتساب:')+' <b dir="ltr">0117650701</b></p>'+
+    '<p class="small" style="margin:7px 0;color:#8a4b08">'+(enUI?'Please verify the recipient name before transferring.':'تأكد من ظهور اسم صاحب الحساب بصورة صحيحة قبل تأكيد التحويل.')+'</p>';
+}
+document.getElementById('studySubMethod')?.addEventListener('change',renderStudySubPaymentDetails);
+renderStudySubPaymentDetails();
+let studySubSelectedPlan = '';
+async function loadStudySubscriptionPage(){
+  const statusBox=document.getElementById('studySubscriptionStatus');
+  const plansBox=document.getElementById('studySubscriptionPlans');
+  const form=document.getElementById('studySubscriptionPaymentForm');
+  if(!statusBox||!plansBox)return;
+  statusBox.textContent=studyLocalized('جارٍ تحميل حالة الاشتراك…','Loading subscription status…');
+  plansBox.innerHTML='';
+  try{
+    const [planResult,subResult]=await Promise.all([
+      cloudRequest('list_subscription_plans'),
+      cloudRequest('get_my_subscription')
+    ]);
+    const sub=subResult.subscription;
+    if(sub){
+      statusBox.innerHTML=studyLocalized('⭐ لديك اشتراك نشط حتى: ','⭐ Active subscription until: ')+studySubEscape(new Date(sub.expires_at).toLocaleDateString(getStudyAppLanguage()==='en'?'en':'ar'));
+    }else if(subResult.free_access){
+      statusBox.textContent=studyLocalized('🎁 حسابك مشمول حالياً بفترة استخدام مجانية.','🎁 Your account is currently included in a free access campaign.');
+    }else{
+      statusBox.textContent=studyLocalized('🟢 حسابك على الخطة المجانية، وكل المزايا المجانية الحالية متاحة لك.','🟢 Your account is on the free plan. All current free features remain available.');
+    }
+    const plans=Array.isArray(planResult.plans)?planResult.plans:[];
+    if(!plans.length){plansBox.textContent=studyLocalized('لا توجد باقات مدفوعة متاحة حالياً. يمكنك الاستمرار مجاناً.','No paid plans are currently available. You can continue for free.');}
+    plans.forEach(plan=>{
+      const box=document.createElement('div');box.className='profile-card';box.style.margin='8px 0';
+      const days=Number(plan.duration_days), price=Number(plan.price_sdg).toLocaleString('en-US');
+      box.innerHTML='<h4>'+studySubEscape(plan.plan_name)+'</h4><p class="small">'+(days===30?studyLocalized('30 يوماً','30 days'):days===90?studyLocalized('90 يوماً','90 days'):studySubEscape(days)+' '+studyLocalized('يوماً','days'))+'</p><strong style="font-size:20px;color:#1558ad">'+price+' '+studyLocalized('جنيه سوداني','SDG')+'</strong><p class="small">'+studyLocalized('اختيارية — لا تؤثر على استمرار استخدامك المجاني.','Optional — your free access is not affected.')+'</p><button type="button" class="secondary" data-study-sub-plan="'+studySubEscape(plan.plan_code)+'">'+studyLocalized('اختيار الباقة','Choose plan')+'</button>';
+      plansBox.append(box);
+    });
+    plansBox.querySelectorAll('[data-study-sub-plan]').forEach(btn=>btn.addEventListener('click',()=>{
+      studySubSelectedPlan=btn.dataset.studySubPlan||'';form.style.display='block';
+      document.getElementById('studySubPaymentMessage').hidden=true;
+      form.scrollIntoView({behavior:'smooth',block:'start'});
+    }));
+    if(currentStudent?.role==='admin'){
+      document.getElementById('studySubscriptionAdmin').hidden=false;
+      await loadStudySubscriptionAdminPayments();
+    }
+  }catch(error){
+    statusBox.textContent=studyLanguageSafeError(error,'تعذر تحميل بيانات الاشتراك. حاول مرة أخرى.','Could not load subscription details. Please try again.');
+    plansBox.innerHTML='<button type="button" class="secondary" id="studySubRetry">'+studyLocalized('إعادة المحاولة','Retry')+'</button>';
+    plansBox.querySelector('#studySubRetry')?.addEventListener('click',loadStudySubscriptionPage);
+  }
+}
+
+document.getElementById('studySubscriptionPaymentForm').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const btn=document.getElementById('studySubSubmitBtn'),msg=document.getElementById('studySubPaymentMessage');
+  const reference=document.getElementById('studySubReference').value.trim();
+  if(!studySubSelectedPlan){msg.textContent=studyLocalized('اختر الباقة أولاً.','Choose a plan first.');msg.hidden=false;return;}
+  btn.disabled=true;msg.hidden=true;
+  try{
+    const result=await cloudRequest('submit_subscription_payment',{plan_code:studySubSelectedPlan,payment_method:document.getElementById('studySubMethod').value,transaction_reference:reference});
+    msg.textContent=result.message||studyLocalized('تم إرسال طلبك للمراجعة. ستظل المزايا المجانية متاحة أثناء المراجعة.','Your payment was submitted for review. Free features remain available while it is reviewed.');
+    msg.className='status success';msg.hidden=false;document.getElementById('studySubReference').value='';
+  }catch(error){msg.textContent=studyLanguageSafeError(error,'تعذر إرسال الطلب. راجع رقم العملية وحاول مرة أخرى.','Could not submit payment. Check the reference and try again.');msg.className='status error';msg.hidden=false;}
+  finally{btn.disabled=false;}
+});
+
+async function loadStudySubscriptionAdminPayments(){
+  const box=document.getElementById('studySubPendingPayments'),msg=document.getElementById('studySubAdminMessage');
+  if(!box||currentStudent?.role!=='admin')return;
+  box.innerHTML='<p class="small">'+studyLocalized('جارٍ تحميل الطلبات…','Loading requests…')+'</p>';
+  try{
+    const result=await cloudRequest('admin_list_payments',{status:'pending'}),payments=Array.isArray(result.payments)?result.payments:[];
+    if(!payments.length){box.textContent=studyLocalized('لا توجد طلبات دفع معلقة حالياً.','No pending payment requests.');return;}
+    box.innerHTML='';
+    payments.forEach(payment=>{
+      const item=document.createElement('div');item.className='profile-card';item.style.margin='8px 0';
+      item.innerHTML='<strong>'+studySubEscape(payment.name||'')+'</strong><p class="small">'+studySubEscape(payment.email||'')+'</p><p class="small">'+studySubEscape(payment.plan_code)+' • '+Number(payment.amount_sdg).toLocaleString('en-US')+' '+studyLocalized('جنيه','SDG')+'</p><p class="small">'+studyLocalized('طريقة الدفع: ','Method: ')+studySubEscape(payment.payment_method)+'<br>'+studyLocalized('رقم العملية: ','Reference: ')+studySubEscape(payment.transaction_reference)+'</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" data-study-sub-approve="'+studySubEscape(payment.id)+'">'+studyLocalized('اعتماد وتفعيل','Approve & activate')+'</button><button type="button" class="secondary" data-study-sub-reject="'+studySubEscape(payment.id)+'">'+studyLocalized('رفض','Reject')+'</button></div>';
+      box.append(item);
+    });
+    box.querySelectorAll('[data-study-sub-approve],[data-study-sub-reject]').forEach(btn=>btn.addEventListener('click',async()=>{
+      const approve=btn.hasAttribute('data-study-sub-approve'),id=approve?btn.dataset.studySubApprove:btn.dataset.studySubReject;
+      const note=prompt(studyLocalized('ملاحظة إدارية (اختيارية):','Admin note (optional):'))||'';
+      if(!approve&&!confirm(studyLocalized('هل أنت متأكد من رفض طلب الدفع؟','Are you sure you want to reject this payment?')))return;
+      btn.disabled=true;
+      try{const out=await cloudRequest('admin_review_payment',{payment_id:id,decision:approve?'approve':'reject',admin_note:note});msg.textContent=out.message||studyLocalized('تمت مراجعة الطلب.','Payment request reviewed.');await loadStudySubscriptionAdminPayments();}
+      catch(error){msg.textContent=studyLanguageSafeError(error,'تعذرت مراجعة الطلب.','Could not review the request.');btn.disabled=false;}
+    }));
+  }catch(error){box.textContent=studyLanguageSafeError(error,'تعذر تحميل طلبات الدفع.','Could not load payment requests.');}
+}
+document.getElementById('studySubRefreshAdmin').addEventListener('click',loadStudySubscriptionAdminPayments);
 
   // المساعد الطبي والصيدلاني - واجهة مستقلة مع حفظ المحادثة محلياً
   const medicalCard = document.createElement('div');
@@ -4139,7 +4280,7 @@ function navigateStudentPage(pageName, options = {}) {
   studentPageButtons[key].classList.toggle(
     'active',
     key === pageName ||
-    (key === 'more' && ['summary','explain','createExam','comprehensive','history','settings','medicalAssistant','clinicalCases','professionalExams'].includes(pageName))
+    (key === 'more' && ['summary','explain','createExam','comprehensive','history','settings','medicalAssistant','clinicalCases','professionalExams','subscription'].includes(pageName))
   );
 }
   });
@@ -4171,6 +4312,7 @@ function navigateStudentPage(pageName, options = {}) {
   }
   window.scrollTo({top:0,behavior:'smooth'});
   if (pageName === 'professionalExams') loadProfessionalExamsPage();
+  if (pageName === 'subscription') loadStudySubscriptionPage();
 }
 
 function transliterateStudentName(name){
