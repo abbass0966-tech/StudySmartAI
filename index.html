@@ -860,9 +860,20 @@ async function saveCustomTrack() {
 
 function syncStudentTrackFromAccount() {
   const accountTrack = String(currentStudent?.track || '').trim();
-  if (!accountTrack) return;
   selectedTrack = accountTrack;
-  localStorage.setItem('studyTrack', accountTrack);
+  if (accountTrack) localStorage.setItem('studyTrack', accountTrack);
+  else localStorage.removeItem('studyTrack');
+  const select = document.getElementById('studyTrackSelect');
+  const customWrap = document.getElementById('customTrackWrap');
+  const customInput = document.getElementById('customTrackName');
+  const status = document.getElementById('trackStatus');
+  if (!accountTrack) {
+    if (select) select.value = '';
+    if (customWrap) customWrap.hidden = true;
+    if (customInput) customInput.value = '';
+    if (status) status.textContent = '';
+    return;
+  }
   loadSelectedTrack();
 }
 
@@ -2340,6 +2351,9 @@ const API_URL = 'https://studysmartai-api.abbass0966.workers.dev';
 
 let studentToken = localStorage.getItem('studyAuthToken') || '';
 let currentStudent = null;
+// يمنع أي عملية دخول/استعادة قديمة من التأثير على الحساب الأحدث.
+let studyAuthTransitionId = 0;
+let studyLoginInProgress = false;
 // Explicit state for the medical/pharmacy chat (avoid implicit globals).
 let medicalChatHistory = [];
 let medicalSelectedImage = null;
@@ -2350,6 +2364,7 @@ let studentAppShell = null;
 let studentPages = {};
 let studentPageButtons = {};
 let appLayoutReady = false;
+let appLayoutRole = null;
 
 const clinicalCaseBank = [
   {
@@ -3093,9 +3108,35 @@ function applyStudyAppLanguage(language,save=true){
 }
 
 function buildStudentLayout() {
+  const requestedRole = currentStudent?.role === 'admin' ? 'admin' : 'student';
+  const main = document.querySelector('main');
+
+  // Rebuild the shell whenever the authenticated role changes. The previous
+  // shell contains role-specific pages and navigation, so merely reusing it
+  // would leak admin controls to students or hide them from a new admin.
+  if (appLayoutReady && appLayoutRole !== requestedRole) {
+    const previousLogoutSection = mainSections.find(section => section.matches('#logoutBtn') || section.querySelector('#logoutBtn'));
+    const existingLogoutButton = document.getElementById('logoutBtn');
+    // The logout button is moved into the generated app shell. Move it back
+    // into the document BEFORE removing that shell, otherwise a role switch
+    // destroys the button and the next login crashes when code accesses it.
+    if (existingLogoutButton && studentAppShell?.contains(existingLogoutButton)) {
+      (previousLogoutSection || main).append(existingLogoutButton);
+    } else if (previousLogoutSection && existingLogoutButton && !previousLogoutSection.contains(existingLogoutButton)) {
+      previousLogoutSection.append(existingLogoutButton);
+    }
+    if (studentAppShell) studentAppShell.remove();
+    mainSections.forEach(section => main.append(section));
+    studentAppShell = null;
+    studentPages = {};
+    studentPageButtons = {};
+    appLayoutReady = false;
+    appLayoutRole = null;
+    const oldBackStyle = document.getElementById('studyStudentLayoutBackStyle');
+    if (oldBackStyle) oldBackStyle.remove();
+  }
   if (appLayoutReady) return;
 
-  const main = document.querySelector('main');
   const findSection = selector => mainSections.find(section => section.matches(selector) || section.querySelector(selector));
   const logoutSection = findSection('#logoutBtn');
   const logoutButton = document.getElementById('logoutBtn');
@@ -3117,6 +3158,7 @@ const topbar = document.createElement('div');
 topbar.className = 'app-topbar';
 
 const backStyle = document.createElement('style');
+backStyle.id = 'studyStudentLayoutBackStyle';
 backStyle.textContent = `
   .app-back-button{border:0;border-radius:12px;background:#e8f1ff;color:#1558a6;padding:10px 14px;font-size:15px;font-weight:700;cursor:pointer;white-space:nowrap;min-height:42px}
   .app-topbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
@@ -3989,6 +4031,7 @@ studentPages.subscription._loadSubscriptionPage=loadStudySubscriptionPage;
   setupMedicalAssistant();
   setupClinicalCases();
 
+  appLayoutRole = requestedRole;
   appLayoutReady = true;
 }
 
@@ -4606,28 +4649,42 @@ function hidePublicPanels() {
 function showWelcomePanel() {
   mainSections.forEach(section => { section.hidden = true; });
   if (studentAppShell) studentAppShell.hidden = true;
-  document.getElementById('welcomePanel').hidden = false;
-  document.getElementById('logoutBtn').hidden = true;
+  const welcomePanel = document.getElementById('welcomePanel');
+  if (welcomePanel) welcomePanel.hidden = false;
+  const logoutButton = document.getElementById('logoutBtn');
+  if (logoutButton) logoutButton.hidden = true;
 }
 
 function showLoginPanel() {
   mainSections.forEach(section => { section.hidden = true; });
   if (studentAppShell) studentAppShell.hidden = true;
-  document.getElementById('authPanel').hidden = false;
-  document.getElementById('logoutBtn').hidden = true;
-  document.getElementById('authStatus').textContent = '';
+  const authPanel = document.getElementById('authPanel');
+  if (authPanel) authPanel.hidden = false;
+  const logoutButton = document.getElementById('logoutBtn');
+  if (logoutButton) logoutButton.hidden = true;
+  const authStatus = document.getElementById('authStatus');
+  if (authStatus) authStatus.textContent = '';
 }
 
 function showRegisterPanel() {
   mainSections.forEach(section => { section.hidden = true; });
   if (studentAppShell) studentAppShell.hidden = true;
-  document.getElementById('registerPanel').hidden = false;
-  document.getElementById('logoutBtn').hidden = true;
-  document.getElementById('registerStatus').textContent = '';
+  const registerPanel = document.getElementById('registerPanel');
+  if (registerPanel) registerPanel.hidden = false;
+  const logoutButton = document.getElementById('logoutBtn');
+  if (logoutButton) logoutButton.hidden = true;
+  const registerStatus = document.getElementById('registerStatus');
+  if (registerStatus) registerStatus.textContent = '';
 }
 
 function showStudentApp() {
+  // Reconcile role-specific UI against the freshly authenticated account every time.
+  const authenticatedRole = currentStudent?.role === 'admin' ? 'admin' : 'student';
   buildStudentLayout();
+  const roleBadge = studentAppShell?.querySelector('.student-badge');
+  if (roleBadge) roleBadge.textContent = '⭐ ' + (authenticatedRole === 'admin'
+    ? (getStudyAppLanguage()==='en'?'Administrator':'مدير النظام')
+    : (getStudyAppLanguage()==='en'?'Student Account':'حساب الطالب'));
   hidePublicPanels();
   mainSections.forEach(section => { section.hidden = true; });
   studentAppShell.hidden = false;
@@ -4641,8 +4698,14 @@ function showStudentApp() {
     document.getElementById('statisticsPanel'),
     document.getElementById('historyPanel')
   ].filter(Boolean).forEach(section => { section.hidden = false; });
-  document.getElementById('logoutBtn').hidden = false;
+  const logoutButton = document.getElementById('logoutBtn');
+  if (logoutButton) logoutButton.hidden = false;
   updateStudentProfile();
+  if (authenticatedRole !== 'admin') {
+    const staleAdminPage = studentPages.adminDashboard;
+    if (staleAdminPage) staleAdminPage.hidden = true;
+    studentAppShell?.querySelectorAll('.study-admin-dashboard,#profAdminPanel').forEach(node => node.remove());
+  }
   navigateStudentPage('home');
 }
 
@@ -4751,46 +4814,99 @@ async function registerStudent() {
   }
 }
 
+function clearActiveAccountView() {
+  // امسح مفاتيح العرض النشطة فقط؛ أرشيفات الحسابات تبقى محفوظة كما هي.
+  lessons = [];
+  contents = {};
+  lessonTitlesEn = {};
+  lessonContentsEn = {};
+  localStorage.removeItem('studyLessons');
+  localStorage.removeItem('studyContents');
+  localStorage.removeItem('studyLessonTitlesEn');
+  localStorage.removeItem('studyLessonContentsEn');
+  localStorage.removeItem('examHistory');
+  localStorage.removeItem('studyDataOwner');
+  localStorage.removeItem('studyTrack');
+  selectedTrack = '';
+  selectedLesson = null;
+  currentQuestions = [];
+  examGraded = false;
+  try { medicalChatHistory = []; renderMedicalHistory(); } catch (e) {}
+  try { renderClinicalHistory(); } catch (e) {}
+  try { renderLessons(); renderExamHistory(); renderStatistics(); } catch (e) {}
+  const reviewBox = document.getElementById('pastExamReview');
+  if (reviewBox) reviewBox.innerHTML = '';
+  const customWrap = document.getElementById('customTrackWrap');
+  const customInput = document.getElementById('customTrackName');
+  const trackSelect = document.getElementById('studyTrackSelect');
+  if (customWrap) customWrap.hidden = true;
+  if (customInput) customInput.value = '';
+  if (trackSelect) trackSelect.value = '';
+}
+
 async function loginStudent() {
+  if (studyLoginInProgress) return;
+  studyLoginInProgress = true;
+  const transitionId = ++studyAuthTransitionId;
   const email = document.getElementById('authEmail').value.trim();
   const password = document.getElementById('authPassword').value;
   const status = document.getElementById('authStatus');
+  // لا نترك أي بيانات للحساب السابق ظاهرة أثناء التحقق من الحساب الجديد.
+  if (currentStudent) {
+    try {
+      saveAccountStudyData(currentStudent.id);
+      saveAccountExamHistory(currentStudent.id, JSON.parse(localStorage.getItem('examHistory') || '[]'));
+    } catch (e) {}
+  }
+  studentToken = '';
+  currentStudent = null;
+  localStorage.removeItem('studyAuthToken');
+  clearActiveAccountView();
   status.textContent = studyLocalized('جاري تسجيل الدخول...','Signing in…');
   try {
     const result = await authRequest('login', { email, password });
+    if (transitionId !== studyAuthTransitionId) return;
+    if (!result || !result.token || !result.user || !result.user.id) throw new Error('استجابة تسجيل الدخول غير مكتملة.');
     studentToken = result.token;
-    currentStudent = result.user;
-    syncStudentTrackFromAccount();
-    // اعرض سجل التدريب السريري للحساب المستعاد فقط، ولا تترك سجل الزائر ظاهراً.
-    renderClinicalHistory();
-    // حمّل سجل المساعد الخاص بالحساب بعد تحديد هوية المستخدم،
-    // بدلاً من إبقاء سجل وضع الزائر الذي حُمّل عند فتح التطبيق.
-    loadMedicalHistory();
     localStorage.setItem('studyAuthToken', studentToken);
-    status.textContent = studyLocalized('تم تسجيل الدخول بنجاح.','Signed in successfully.');
+    // Treat the authenticated /me response as the authoritative role source.
+    // The login payload can be stale in an already-open app after an account switch.
+    const verifiedAccount = await cloudRequest('me');
+    if (transitionId !== studyAuthTransitionId) return;
+    if (!verifiedAccount?.user?.id || String(verifiedAccount.user.id) !== String(result.user.id)) {
+      throw new Error('تعذر تأكيد هوية الحساب بعد تسجيل الدخول. حاول مرة أخرى.');
+    }
+    currentStudent = verifiedAccount.user;
+    syncStudentTrackFromAccount();
+    renderClinicalHistory();
+    loadMedicalHistory();
     try {
       await loadCloudLessons();
+      if (transitionId !== studyAuthTransitionId || !studentToken || String(currentStudent?.id) !== String(result.user.id)) return;
       showStudentApp();
+      status.textContent = studyLocalized('تم تسجيل الدخول بنجاح.','Signed in successfully.');
     } catch (error) {
+      if (transitionId !== studyAuthTransitionId) return;
       console.error('Cloud lessons error:', error);
-      const previousOwner = localStorage.getItem('studyDataOwner');
-      if (previousOwner && String(previousOwner) !== String(currentStudent?.id || '')) {
-        // لا تعرض بيانات الحساب السابق إذا فشل تحميل بيانات الحساب الجديد.
-        // نحتفظ بالبيانات المحلية كما هي، ونطلب إعادة الدخول عند توفر الاتصال.
-        studentToken = '';
-        currentStudent = null;
-        localStorage.removeItem('studyAuthToken');
-        showLoginPanel();
-        status.textContent = studyLocalized('تم التحقق من الحساب، لكن تعذر تحميل بياناته. لم نعرض بيانات الحساب السابق حفاظاً على الخصوصية. أعد تسجيل الدخول عند توفر الإنترنت.','Your account was verified, but its data could not be loaded. Previous account data was hidden for privacy. Sign in again when online.');
-        return;
-      }
-      showStudentApp();
-      window.alert(studyLocalized('تم تسجيل الدخول، لكن تعذّر تحميل المحاضرات والنتائج من السحابة. بياناتك لم تُحذف. تحقق من الإنترنت ثم أعد تحميل الصفحة.','You signed in, but lessons and results could not be loaded from the cloud. Your data has not been deleted. Check your connection and reload the page.') + (getStudyAppLanguage()==='en' && error?.message && !/[\u0600-\u06FF]/.test(error.message) ? '\n\n'+error.message : ''));
+      studentToken = '';
+      currentStudent = null;
+      localStorage.removeItem('studyAuthToken');
+      clearActiveAccountView();
+      showLoginPanel();
+      status.textContent = studyLocalized('تم التحقق من الحساب، لكن تعذر تحميل بياناته. أخفينا البيانات حتى لا تختلط بحساب آخر. تحقق من الإنترنت ثم سجّل الدخول مجدداً.','Your account was verified, but its data could not be loaded. Data was hidden to prevent account mixing. Check your connection and sign in again.');
     }
   } catch (error) {
+    if (transitionId !== studyAuthTransitionId) return;
+    studentToken = '';
+    currentStudent = null;
+    localStorage.removeItem('studyAuthToken');
+    clearActiveAccountView();
     status.textContent = studyLanguageSafeError(error,'تعذر تسجيل الدخول. تحقق من البريد وكلمة المرور وحاول مرة أخرى.','Sign-in failed. Check your email and password, then try again.');
+  } finally {
+    if (transitionId === studyAuthTransitionId) studyLoginInProgress = false;
   }
 }
+
 async function forgotPassword() {
   const email = document.getElementById('authEmail').value.trim();
   const resetEmailInput = document.getElementById('resetEmail');
@@ -5327,97 +5443,76 @@ async function syncCloudLessons() {
   }
 }
 async function restoreStudentSession() {
-  if (!studentToken) {
+  const transitionId = ++studyAuthTransitionId;
+  const restoreToken = studentToken;
+  if (!restoreToken) {
     showWelcomePanel();
     return;
   }
-
   try {
     const response = await fetch(API_URL, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'text/plain',
-        'Authorization': 'Bearer ' + studentToken
-      },
+      headers: { 'Content-Type': 'text/plain', 'Authorization': 'Bearer ' + restoreToken },
       body: JSON.stringify({ action: 'me' })
     });
-
     const result = await readApiResponse(response, 'انتهت الجلسة.');
-
-    if (!result.user) {
-      throw new Error('تعذر التحقق من بيانات الحساب.');
-    }
-
+    if (transitionId !== studyAuthTransitionId || studentToken !== restoreToken) return;
+    if (!result.user || !result.user.id) throw new Error('تعذر التحقق من بيانات الحساب.');
     currentStudent = result.user;
     syncStudentTrackFromAccount();
-    // اعرض سجل التدريب السريري للحساب المستعاد فقط.
     renderClinicalHistory();
-    // استرجاع سجل المساعد الطبي الصحيح عند استعادة جلسة محفوظة.
     loadMedicalHistory();
-
-try {
-  await loadCloudLessons();
-  showStudentApp();
-} catch (error) {
-  console.error('Cloud lessons error:', error);
-  const previousOwner = localStorage.getItem('studyDataOwner');
-  if (previousOwner && String(previousOwner) !== String(currentStudent?.id || '')) {
-    // لا تعرض بيانات حساب آخر عند تعذر تحميل الحساب الذي استُعيدت جلسته.
-    studentToken = '';
-    currentStudent = null;
-    localStorage.removeItem('studyAuthToken');
-    showLoginPanel();
-    window.alert('تعذر تحميل بيانات الحساب المستعاد. أخفينا بيانات الحساب السابق حفاظاً على الخصوصية، ولم نحذفها. أعد تسجيل الدخول عند توفر الإنترنت.');
-    return;
-  }
-  showStudentApp();
-  window.alert('تم استرجاع جلسة الدخول، لكن تعذّر تحميل المحاضرات والنتائج من السحابة. بياناتك لم تُحذف. تحقق من الإنترنت ثم أعد تحميل الصفحة.\n\n' + error.message);
-}
-
+    try {
+      await loadCloudLessons();
+      if (transitionId !== studyAuthTransitionId || studentToken !== restoreToken || String(currentStudent?.id) !== String(result.user.id)) return;
+      showStudentApp();
+    } catch (error) {
+      if (transitionId !== studyAuthTransitionId || studentToken !== restoreToken) return;
+      console.error('Cloud lessons error:', error);
+      // عند تعذر جلب بيانات الحساب، لا نعرض لقطة محلية قد تكون لحساب آخر.
+      studentToken = '';
+      currentStudent = null;
+      localStorage.removeItem('studyAuthToken');
+      clearActiveAccountView();
+      showLoginPanel();
+      const status = document.getElementById('authStatus');
+      if (status) status.textContent = studyLocalized('تعذر تحميل بيانات الحساب. أخفينا البيانات مؤقتاً حفاظاً على الخصوصية. تحقق من الإنترنت ثم سجّل الدخول مجدداً.','Account data could not be loaded. Data was hidden for privacy. Check your connection and sign in again.');
+    }
   } catch (error) {
+    if (transitionId !== studyAuthTransitionId || studentToken !== restoreToken) return;
     studentToken = '';
     currentStudent = null;
     localStorage.removeItem('studyAuthToken');
-    showLogin();
+    clearActiveAccountView();
+    showLoginPanel();
   }
 }
 function logoutStudent() {
-  if(currentStudent){
+  ++studyAuthTransitionId;
+  studyLoginInProgress = false;
+  if (cloudLessonSyncTimer) { clearTimeout(cloudLessonSyncTimer); cloudLessonSyncTimer = null; }
+  cloudLessonSyncPending = false;
+  if (currentStudent) {
     try {
       saveAccountExamHistory(currentStudent.id, JSON.parse(localStorage.getItem('examHistory') || '[]'));
       saveAccountStudyData(currentStudent.id);
-    } catch(error) {}
+    } catch (error) { console.warn('تعذر حفظ أرشيف الحساب قبل الخروج', error); }
   }
   studentToken = '';
   currentStudent = null;
-  // أفرغ الذاكرة المعروضة عند الخروج فقط؛ لا تحذف سجل الحساب المحفوظ.
-  medicalChatHistory = [];
-  renderMedicalHistory();
-  setMedicalImage(null);
-  // بعد تصفير هوية الحساب، أعد عرض سجل الزائر لا سجل الحساب السابق.
-  renderClinicalHistory();
-
   localStorage.removeItem('studyAuthToken');
-  localStorage.removeItem('studyDataOwner');
-  localStorage.removeItem('studyLessons');
-  localStorage.removeItem('studyContents');
-  localStorage.removeItem('examHistory');
-
-  lessons = [];
-  contents = {};
-
-  renderLessons();
-  renderExamHistory();
-  renderStatistics();
-
-  const reviewBox = document.getElementById('pastExamReview');
-  if (reviewBox) reviewBox.innerHTML = '';
-
-  document.getElementById('logoutBtn').hidden = true;
-
-  showLogin();
+  clearActiveAccountView();
+  try { setMedicalImage(null); } catch (e) {}
+  const logoutButton = document.getElementById('logoutBtn');
+  if (logoutButton) logoutButton.hidden = true;
+  const authEmailInput = document.getElementById('authEmail');
+  const authPasswordInput = document.getElementById('authPassword');
+  if (authEmailInput) authEmailInput.value = '';
+  if (authPasswordInput) authPasswordInput.value = '';
+  showLoginPanel();
   showMessage('تم تسجيل الخروج بنجاح.');
-  }
+}
+
   if(getStudyAppLanguage()==='en'){
     document.documentElement.lang='en';document.documentElement.dir='ltr';
     translateStudyAppText();
