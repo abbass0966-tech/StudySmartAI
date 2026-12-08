@@ -3461,6 +3461,7 @@ studentPages.home.append(homeHero,shortcuts,activityCard);
 
   const settingsCard = document.createElement('div');
 settingsCard.className = 'settings-card';
+settingsCard.id = 'examSettingsCard';
 
 settingsCard.innerHTML = getStudyAppLanguage()==='en' ? `<h3>⚙️ Exam Settings</h3><p class="small">Customize your exam before creating it. You can change the output language, difficulty, and number of questions at any time.</p><div class="status" style="display:block;margin:10px 0">💡 These settings apply to lesson exams and comprehensive exams.</div>` : `<h3>⚙️ إعدادات الامتحان</h3><p class="small">خصّص امتحانك قبل إنشائه. يمكنك تغيير لغة الأسئلة ومستوى الصعوبة وعدد الأسئلة في أي وقت.</p><div class="status" style="display:block;margin:10px 0">💡 الإعدادات دي بتُطبّق على امتحان المحاضرة والامتحان الشامل.</div>`;
 
@@ -4027,40 +4028,6 @@ studentPages.subscription._loadSubscriptionPage=loadStudySubscriptionPage;
   // أضف واجهة التطبيق إلى الصفحة أولاً حتى تصبح عناصر المساعد الطبي متاحة في DOM.
   main.append(studentAppShell);
 
-  // تأكد بعد إدراج الواجهة في الصفحة من ظهور قوائم إعدادات الامتحان.
-  // بعض المتصفحات/جلسات التطبيق قد لا تعرض عناصر select المنقولة أثناء
-  // إنشاء الصفحة وهي detached؛ لذلك نثبت وجودها وظهورها بعد اتصالها بالـ DOM.
-  if (settingsCard) {
-    settingsCard.hidden = false;
-    settingsCard.style.display = 'block';
-    ['language', 'difficulty', 'questionCount'].forEach(id => {
-      let control = settingsCard.querySelector('#' + id);
-      let label = settingsCard.querySelector('label[for="' + id + '"]');
-      if (!control && studyPanel) control = studyPanel.querySelector('#' + id);
-      if (!label && studyPanel) label = studyPanel.querySelector('label[for="' + id + '"]');
-      if (control) {
-        let fieldGroup = control.closest('.settings-field');
-        if (!fieldGroup || !settingsCard.contains(fieldGroup)) {
-          fieldGroup = document.createElement('div');
-          fieldGroup.className = 'settings-field';
-          settingsCard.append(fieldGroup);
-        }
-        if (label && !fieldGroup.contains(label)) fieldGroup.append(label);
-        if (!fieldGroup.contains(control)) fieldGroup.append(control);
-        fieldGroup.hidden = false;
-        fieldGroup.style.display = 'block';
-        control.hidden = false;
-        control.disabled = false;
-        control.style.display = 'block';
-        control.style.visibility = 'visible';
-        if (label) {
-          label.hidden = false;
-          label.style.display = 'block';
-        }
-      }
-    });
-  }
-
   // اربط أحداث أزرار المساعد بعد ظهور عناصرها في الصفحة.
   setupMedicalAssistant();
   setupClinicalCases();
@@ -4603,6 +4570,31 @@ function navigateStudentPage(pageName, options = {}) {
     history.pushState({studySmartApp:true,page:pageName,specialtyId:''},'','#'+pageName);
   }
   currentStudentPage = pageName;
+
+  // Re-attach and reveal the shared exam settings on every first navigation.
+  // The controls are the original elements used by exam-generation functions;
+  // this guard prevents them from remaining in a hidden/detached study panel.
+  if (pageName === 'createExam') {
+    const settingsCard = document.getElementById('examSettingsCard');
+    if (settingsCard && studentPages.createExam) {
+      if (settingsCard.parentElement !== studentPages.createExam) {
+        studentPages.createExam.insertBefore(settingsCard, studentPages.createExam.querySelector('#createExamSlot') || null);
+      }
+      settingsCard.hidden = false;
+      settingsCard.classList.remove('hidden');
+      settingsCard.style.setProperty('display', 'block', 'important');
+      ['language', 'difficulty', 'questionCount'].forEach(id => {
+        const control = settingsCard.querySelector('#' + id);
+        if (control) {
+          control.hidden = false;
+          control.classList.remove('hidden');
+          control.style.setProperty('display', 'block', 'important');
+          control.style.setProperty('visibility', 'visible', 'important');
+        }
+      });
+    }
+  }
+
   Object.entries(studentPages).forEach(([key,page]) => {
     page.hidden = key !== pageName;
     if (studentPageButtons[key]) {
