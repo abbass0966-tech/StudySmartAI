@@ -3420,7 +3420,7 @@ studentPages.home.append(homeHero,shortcuts,activityCard);
   const settingsCard = document.createElement('div');
 settingsCard.className = 'settings-card';
 
-settingsCard.innerHTML = getStudyAppLanguage()==='en' ? `<h3>Study and Exam Settings</h3><p class="small">These options are used when summarizing lessons and creating exams.</p>` : `<h3>إعدادات الدراسة والامتحان</h3><p class="small">تُستخدم هذه الاختيارات عند تلخيص المحاضرات وإنشاء الامتحانات.</p>`;
+settingsCard.innerHTML = getStudyAppLanguage()==='en' ? `<h3>⚙️ Exam Settings</h3><p class="small">Customize your exam before creating it. You can change the output language, difficulty, and number of questions at any time.</p><div class="status" style="display:block;margin:10px 0">💡 These settings apply to lesson exams and comprehensive exams.</div>` : `<h3>⚙️ إعدادات الامتحان</h3><p class="small">خصّص امتحانك قبل إنشائه. يمكنك تغيير لغة الأسئلة ومستوى الصعوبة وعدد الأسئلة في أي وقت.</p><div class="status" style="display:block;margin:10px 0">💡 الإعدادات دي بتُطبّق على امتحان المحاضرة والامتحان الشامل.</div>`;
 
 if (studyPanel) {
   const studyHeadings = studyPanel.querySelectorAll('h2');
@@ -3445,7 +3445,30 @@ if (studyPanel) {
   });
 }
 
-studentPages.settings.append(settingsCard);
+// Keep the real, shared controls beside exam creation so students can see and change them before starting.
+if (toolSlots.createExam) studentPages.createExam.insertBefore(settingsCard, toolSlots.createExam);
+else studentPages.createExam.append(settingsCard);
+
+// Keep an obvious route to the same settings from the general Settings page.
+const settingsShortcut = document.createElement('button');
+settingsShortcut.type = 'button';
+settingsShortcut.className = 'secondary';
+settingsShortcut.style.width = '100%';
+settingsShortcut.style.marginTop = '12px';
+settingsShortcut.textContent = getStudyAppLanguage()==='en' ? '⚙️ Open exam settings' : '⚙️ فتح إعدادات الامتحان';
+settingsShortcut.addEventListener('click', () => navigateStudentPage('createExam'));
+studentPages.settings.append(settingsShortcut);
+
+// Comprehensive-exam users can jump directly to the same shared preferences.
+const comprehensiveSettingsShortcut = document.createElement('button');
+comprehensiveSettingsShortcut.type = 'button';
+comprehensiveSettingsShortcut.className = 'secondary';
+comprehensiveSettingsShortcut.style.width = '100%';
+comprehensiveSettingsShortcut.style.margin = '10px 0';
+comprehensiveSettingsShortcut.textContent = getStudyAppLanguage()==='en' ? '⚙️ Change exam settings' : '⚙️ تغيير إعدادات الامتحان';
+comprehensiveSettingsShortcut.addEventListener('click', () => navigateStudentPage('createExam'));
+studentPages.comprehensive.append(comprehensiveSettingsShortcut);
+
   if (studyPanel) {
     const dividers = studyPanel.querySelectorAll('hr');
     if (dividers[1]) dividers[1].remove();
