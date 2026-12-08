@@ -3209,31 +3209,53 @@ studentAppShell.append(nav);
 
 if (currentStudent?.role === 'admin' && studentPages.adminDashboard) {
   const admin = document.createElement('div');
-  admin.className = 'profile-card';
+  admin.className = 'profile-card study-admin-dashboard';
+  admin.style.maxWidth='100%';
+  admin.style.boxSizing='border-box';
   admin.innerHTML = `
     <p class="small">${enUI?'All actions are verified by the server and recorded in the audit log.':'كل العمليات تتحقق من صلاحية المدير في الخادم وتُسجل في سجل المراجعة.'}</p>
     <div id="studyAdminStatus" class="small" aria-live="polite"></div>
     <button type="button" class="secondary" id="studyAdminRefresh">${enUI?'Refresh dashboard':'تحديث لوحة الإدارة'}</button>
-    <h3>${enUI?'Pending payments':'طلبات الدفع المعلقة'}</h3><div id="studyAdminPayments"></div>
-    <hr><h3>${enUI?'Subscribers and accounts':'المشتركون والحسابات'}</h3>
-    <input id="studyAdminSearch" placeholder="${enUI?'Search by name, email or user ID':'ابحث بالاسم أو البريد أو رقم الحساب'}">
-    <div id="studyAdminUsers"></div>
-    <form id="studyAdminGrant" style="margin-top:12px">
-      <h4>${enUI?'Grant a subscription':'منح اشتراك'}</h4>
-      <input id="studyAdminUserId" required placeholder="${enUI?'Exact user ID':'معرّف المستخدم كما يظهر أعلاه'}">
-      <input id="studyAdminDays" type="number" min="1" max="3650" required placeholder="${enUI?'Duration in days':'المدة بالأيام'}">
-      <input id="studyAdminReason" required minlength="3" maxlength="500" placeholder="${enUI?'Reason for granting':'سبب منح الاشتراك'}">
-      <button type="submit">${enUI?'Grant subscription':'تأكيد منح الاشتراك'}</button>
-    </form>
-    <hr><h3>${enUI?'Subscription plans':'إدارة الباقات'}</h3><div id="studyAdminPlans"></div>
-    <hr><h3>${enUI?'Free access campaigns':'حملات الاستخدام المجاني'}</h3>
-    <form id="studyAdminCampaign"><input id="studyAdminCampaignName" required placeholder="${enUI?'Campaign name':'اسم الحملة'}">
-      <select id="studyAdminAudience"><option value="all">${enUI?'All users':'كل المستخدمين'}</option><option value="existing">${enUI?'Existing users':'المستخدمون الحاليون'}</option><option value="new">${enUI?'New users':'المستخدمون الجدد'}</option></select>
-      <label>${enUI?'Start':'البداية'} <input id="studyAdminCampaignStart" type="datetime-local" required></label>
-      <label>${enUI?'End':'النهاية'} <input id="studyAdminCampaignEnd" type="datetime-local" required></label>
-      <button type="submit">${enUI?'Create campaign':'إنشاء الحملة'}</button></form>
-    <div id="studyAdminCampaigns"></div>
-    <hr><h3>${enUI?'Audit log':'سجل العمليات الإدارية'}</h3><div id="studyAdminAudit"></div>
+    <div class="study-admin-sections" style="display:grid;gap:12px;margin-top:14px">
+      <details class="study-admin-section" open style="border:1px solid #d9e5f4;border-radius:14px;padding:12px;background:#fff">
+        <summary style="font-weight:800;cursor:pointer;padding:5px">${enUI?'👥 Subscribers and accounts':'👥 المشتركون والحسابات'}</summary>
+        <div style="padding-top:12px">
+          <input id="studyAdminSearch" type="search" autocomplete="off" style="width:100%;box-sizing:border-box" placeholder="${enUI?'Search instantly by name, email or account number':'ابحث مباشرة بالاسم أو البريد الإلكتروني أو رقم الحساب'}">
+          <p class="small" style="margin:6px 0">${enUI?'Search results are filtered on the server. Up to 200 matching accounts are shown.':'البحث يتم في قاعدة البيانات، وتظهر حتى 200 نتيجة مطابقة.'}</p>
+          <div id="studyAdminUsers" style="max-height:52vh;overflow-y:auto;overscroll-behavior:contain;padding:2px 4px"></div>
+        </div>
+      </details>
+      <details class="study-admin-section" style="border:1px solid #d9e5f4;border-radius:14px;padding:12px;background:#fff">
+        <summary style="font-weight:800;cursor:pointer;padding:5px">${enUI?'🎁 Grant a subscription':'🎁 منح اشتراك'}</summary>
+        <form id="studyAdminGrant" style="display:grid;gap:9px;margin-top:12px">
+          <input id="studyAdminUserId" required placeholder="${enUI?'Exact account number / user ID':'رقم الحساب أو معرّف المستخدم'}">
+          <input id="studyAdminDays" type="number" min="1" max="3650" required placeholder="${enUI?'Duration in days':'المدة بالأيام'}">
+          <input id="studyAdminReason" required minlength="3" maxlength="500" placeholder="${enUI?'Reason for granting':'سبب منح الاشتراك'}">
+          <button type="submit">${enUI?'Grant subscription':'تأكيد منح الاشتراك'}</button>
+        </form>
+      </details>
+      <details class="study-admin-section" style="border:1px solid #d9e5f4;border-radius:14px;padding:12px;background:#fff">
+        <summary style="font-weight:800;cursor:pointer;padding:5px">${enUI?'💳 Pending payments':'💳 طلبات الدفع المعلقة'} <span id="studyAdminPaymentCount"></span></summary>
+        <div id="studyAdminPayments" style="max-height:45vh;overflow-y:auto;padding-top:10px"></div>
+      </details>
+      <details class="study-admin-section" style="border:1px solid #d9e5f4;border-radius:14px;padding:12px;background:#fff">
+        <summary style="font-weight:800;cursor:pointer;padding:5px">${enUI?'⚙️ Subscription plans':'⚙️ إدارة الباقات'}</summary>
+        <div id="studyAdminPlans" style="padding-top:10px"></div>
+      </details>
+      <details class="study-admin-section" style="border:1px solid #d9e5f4;border-radius:14px;padding:12px;background:#fff">
+        <summary style="font-weight:800;cursor:pointer;padding:5px">${enUI?'📣 Free access campaigns':'📣 حملات الاستخدام المجاني'}</summary>
+        <form id="studyAdminCampaign" style="display:grid;gap:9px;margin-top:12px"><input id="studyAdminCampaignName" required placeholder="${enUI?'Campaign name':'اسم الحملة'}">
+          <select id="studyAdminAudience"><option value="all">${enUI?'All users':'كل المستخدمين'}</option><option value="existing">${enUI?'Existing users':'المستخدمون الحاليون'}</option><option value="new">${enUI?'New users':'المستخدمون الجدد'}</option></select>
+          <label>${enUI?'Start':'البداية'} <input id="studyAdminCampaignStart" type="datetime-local" required></label>
+          <label>${enUI?'End':'النهاية'} <input id="studyAdminCampaignEnd" type="datetime-local" required></label>
+          <button type="submit">${enUI?'Create campaign':'إنشاء الحملة'}</button></form>
+        <div id="studyAdminCampaigns"></div>
+      </details>
+      <details class="study-admin-section" style="border:1px solid #d9e5f4;border-radius:14px;padding:12px;background:#fff">
+        <summary style="font-weight:800;cursor:pointer;padding:5px">${enUI?'📋 Administrative audit log':'📋 سجل العمليات الإدارية'}</summary>
+        <div id="studyAdminAudit" style="max-height:42vh;overflow-y:auto;padding-top:10px"></div>
+      </details>
+    </div>
   `;
   studentPages.adminDashboard.append(admin);
   const adminStatus = admin.querySelector('#studyAdminStatus');
@@ -3249,12 +3271,14 @@ if (currentStudent?.role === 'admin' && studentPages.adminDashboard) {
         cloudRequest('admin_subscription_audit')
       ]);
       const paymentBox=admin.querySelector('#studyAdminPayments'); paymentBox.innerHTML='';
+      const paymentCount=admin.querySelector('#studyAdminPaymentCount'); if(paymentCount) paymentCount.textContent='('+(payments.payments||[]).length+')';
       (payments.payments||[]).forEach(p=>{const row=document.createElement('div');row.className='profile-card';row.style.margin='8px 0';row.innerHTML=`<b>${esc(p.name)} — ${esc(p.email)}</b><p class="small">${esc(p.plan_code)} | ${Number(p.amount_sdg).toLocaleString('en-US')} SDG | ${esc(p.payment_method)} | ${esc(p.transaction_reference)}</p><button data-approve="${esc(p.id)}">${enUI?'Approve':'اعتماد وتفعيل'}</button> <button class="secondary" data-reject="${esc(p.id)}">${enUI?'Reject':'رفض'}</button>`;paymentBox.append(row);});
       if(!(payments.payments||[]).length) paymentBox.textContent=enUI?'No pending payments.':'لا توجد طلبات دفع معلقة.';
       paymentBox.querySelectorAll('[data-approve],[data-reject]').forEach(b=>b.onclick=async()=>{const approve=b.hasAttribute('data-approve'),id=approve?b.dataset.approve:b.dataset.reject;if(!approve&&!confirm(enUI?'Reject this payment?':'هل تريد رفض طلب الدفع؟'))return;b.disabled=true;try{await cloudRequest('admin_review_payment',{payment_id:id,decision:approve?'approve':'reject',admin_note:''});await loadStudyAdminDashboard(admin.querySelector('#studyAdminSearch').value);}catch(e){adminStatus.textContent=e.message;b.disabled=false;}});
       const userBox=admin.querySelector('#studyAdminUsers');userBox.innerHTML='';
       (users.users||[]).forEach(u=>{const row=document.createElement('div');row.className='profile-card';row.style.margin='7px 0';row.innerHTML=`<b>${esc(u.name)}</b><p class="small">${esc(u.email)}<br>ID: <code>${esc(u.user_id)}</code><br>${esc(u.plan_code||'free')} — ${esc(u.status||'')}</p><button type="button" data-copy-user="${esc(u.user_id)}">${enUI?'Use this ID':'استخدم هذا الحساب للمنح'}</button>${u.subscription_id?` <button type="button" class="secondary" data-extend="${esc(u.subscription_id)}">${enUI?'Extend 30 days':'تمديد 30 يوماً'}</button> <button type="button" class="secondary" data-cancel="${esc(u.subscription_id)}">${enUI?'Cancel':'إلغاء'}</button>`:''}`;userBox.append(row);});
-      userBox.querySelectorAll('[data-copy-user]').forEach(b=>b.onclick=()=>{admin.querySelector('#studyAdminUserId').value=b.dataset.copyUser;});
+      if(!(users.users||[]).length) userBox.textContent=enUI?'No matching accounts.':'لا توجد حسابات مطابقة للبحث.';
+      userBox.querySelectorAll('[data-copy-user]').forEach(b=>b.onclick=()=>{admin.querySelector('#studyAdminUserId').value=b.dataset.copyUser;admin.querySelector('#studyAdminGrant')?.closest('details')?.setAttribute('open','');});
       userBox.querySelectorAll('[data-extend]').forEach(b=>b.onclick=async()=>{const reason=prompt(enUI?'Reason for extension':'سبب التمديد')||'Admin extension';try{await cloudRequest('admin_extend_subscription',{subscription_id:b.dataset.extend,duration_days:30,reason});await loadStudyAdminDashboard(admin.querySelector('#studyAdminSearch').value);}catch(e){adminStatus.textContent=e.message;}});
       userBox.querySelectorAll('[data-cancel]').forEach(b=>b.onclick=async()=>{if(!confirm(enUI?'Cancel this subscription?':'هل تريد إلغاء الاشتراك؟'))return;try{await cloudRequest('admin_cancel_subscription',{subscription_id:b.dataset.cancel,reason:'Admin cancellation'});await loadStudyAdminDashboard(admin.querySelector('#studyAdminSearch').value);}catch(e){adminStatus.textContent=e.message;}});
       const planBox=admin.querySelector('#studyAdminPlans');planBox.innerHTML='';
@@ -3266,7 +3290,16 @@ if (currentStudent?.role === 'admin' && studentPages.adminDashboard) {
     } catch(error) { adminStatus.textContent=(enUI?'Could not load dashboard: ':'تعذر تحميل لوحة الإدارة: ')+error.message; }
   }
   admin.querySelector('#studyAdminRefresh').onclick=()=>loadStudyAdminDashboard(admin.querySelector('#studyAdminSearch').value);
-  admin.querySelector('#studyAdminSearch').addEventListener('change',()=>loadStudyAdminDashboard(admin.querySelector('#studyAdminSearch').value));
+  let studyAdminSearchTimer=null,studyAdminSearchValue='';
+  admin.querySelector('#studyAdminSearch').addEventListener('input',()=>{
+    const field=admin.querySelector('#studyAdminSearch'),value=field.value.trim();
+    clearTimeout(studyAdminSearchTimer);
+    studyAdminSearchTimer=setTimeout(()=>{
+      if(value===studyAdminSearchValue)return;
+      studyAdminSearchValue=value;
+      loadStudyAdminDashboard(value);
+    },300);
+  });
   admin.querySelector('#studyAdminGrant').onsubmit=async e=>{e.preventDefault();try{await cloudRequest('admin_grant_subscription',{user_id:admin.querySelector('#studyAdminUserId').value.trim(),duration_days:Number(admin.querySelector('#studyAdminDays').value),reason:admin.querySelector('#studyAdminReason').value.trim()});adminStatus.textContent=enUI?'Subscription granted.':'تم منح الاشتراك.';e.target.reset();await loadStudyAdminDashboard();}catch(err){adminStatus.textContent=err.message;}};
   admin.querySelector('#studyAdminCampaign').onsubmit=async e=>{e.preventDefault();try{const start=new Date(admin.querySelector('#studyAdminCampaignStart').value),end=new Date(admin.querySelector('#studyAdminCampaignEnd').value);await cloudRequest('admin_create_campaign',{campaign_name:admin.querySelector('#studyAdminCampaignName').value.trim(),audience:admin.querySelector('#studyAdminAudience').value,starts_at:start.toISOString(),ends_at:end.toISOString()});adminStatus.textContent=enUI?'Campaign created.':'تم إنشاء الحملة.';e.target.reset();await loadStudyAdminDashboard();}catch(err){adminStatus.textContent=err.message;}};
   admin.dataset.loaderReady='1';
