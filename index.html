@@ -891,10 +891,9 @@ function saveData(){
     localStorage.setItem('studyLessonContentsEn', JSON.stringify(lessonContentsEn));
 
     if (studentToken && currentStudent) {
-      syncCloudLessons().catch(error => {
-        console.error('Cloud save error:', error);
-        showMessage('تم الحفظ في الهاتف، لكن تعذر الحفظ السحابي.');
-      });
+      // اجمع التعديلات السريعة في عملية مزامنة واحدة بدلاً من رفع كل
+      // المحاضرات مع كل ضغطة حفظ، مع إبقاء الحفظ المحلي فورياً.
+      scheduleCloudLessonSync();
     }
   } catch(e) {
     showMessage('مساحة التخزين قد تكون ممتلئة.');
@@ -912,7 +911,9 @@ function saveData(){
       studyLessonTitlesEn: lessonTitlesEn,
       studyLessonContentsEn: lessonContentsEn,
       examHistory: JSON.parse(localStorage.getItem('examHistory') || '[]'),
-      accountExamHistories: getAccountExamHistories()
+      // Include only this backup's owner data; never export other accounts' private archives.
+      accountExamHistories: (() => { const all = getAccountExamHistories(); const owner = localStorage.getItem('studyDataOwner') || (currentStudent && currentStudent.id ? String(currentStudent.id) : ''); return owner && Array.isArray(all[owner]) ? {[owner]: all[owner]} : {}; })(),
+      accountStudyData: (() => { const all = getAccountStudyData(); const owner = localStorage.getItem('studyDataOwner') || (currentStudent && currentStudent.id ? String(currentStudent.id) : ''); return owner && all[owner] ? {[owner]: all[owner]} : {}; })()
     };
     const blob = new Blob([JSON.stringify(backup, null, 2)], {type:'application/json'});
     const url = URL.createObjectURL(blob);
@@ -930,11 +931,19 @@ function saveData(){
   }
 
   async function restoreBackup(file){
+  // اربط عملية الاستعادة بالحساب والجلسة اللذين بدآها؛ قراءة الملف نفسها غير متزامنة.
+  const restoreToken = studentToken;
+  const restoreOwner = currentStudent && currentStudent.id ? String(currentStudent.id) : '';
+  const restoreStillBelongsToSameAccount = () =>
+    studentToken === restoreToken &&
+    String(currentStudent && currentStudent.id ? currentStudent.id : '') === restoreOwner;
   try{
-    const backup = JSON.parse(await file.text());
+    const backupText = await file.text();
+    if(!restoreStillBelongsToSameAccount()) throw new Error('تغيّر الحساب أثناء قراءة ملف النسخة الاحتياطية؛ ألغينا الاستعادة لحماية بيانات الحساب الجديد.');
+    const backup = JSON.parse(backupText);
     const validMap = value => value === undefined || (value && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every(item => typeof item === 'string'));
     const validHistory = value => Array.isArray(value) && value.every(record => record && typeof record === 'object' && Array.isArray(record.questions) && Array.isArray(record.answers));
-    if(backup.app !== 'Study Smart AI' || !Array.isArray(backup.studyLessons) || !backup.studyLessons.every(item => typeof item === 'string') || !backup.studyContents || typeof backup.studyContents !== 'object' || Array.isArray(backup.studyContents) || !Object.values(backup.studyContents).every(item => typeof item === 'string') || !validMap(backup.studyLessonTitlesEn) || !validMap(backup.studyLessonContentsEn) || !validHistory(backup.examHistory) || (backup.accountExamHistories !== undefined && (!backup.accountExamHistories || typeof backup.accountExamHistories !== 'object' || Array.isArray(backup.accountExamHistories) || !Object.values(backup.accountExamHistories).every(validHistory)))){
+    if(backup.app !== 'Study Smart AI' || !Array.isArray(backup.studyLessons) || !backup.studyLessons.every(item => typeof item === 'string') || !backup.studyContents || typeof backup.studyContents !== 'object' || Array.isArray(backup.studyContents) || !Object.values(backup.studyContents).every(item => typeof item === 'string') || !validMap(backup.studyLessonTitlesEn) || !validMap(backup.studyLessonContentsEn) || !validHistory(backup.examHistory) || (backup.accountExamHistories !== undefined && (!backup.accountExamHistories || typeof backup.accountExamHistories !== 'object' || Array.isArray(backup.accountExamHistories) || !Object.values(backup.accountExamHistories).every(validHistory))) || (backup.accountStudyData !== undefined && (!backup.accountStudyData || typeof backup.accountStudyData !== 'object' || Array.isArray(backup.accountStudyData) || !Object.values(backup.accountStudyData).every(item => item && typeof item === 'object' && !Array.isArray(item) && Array.isArray(item.lessons) && item.lessons.every(x => typeof x === 'string') && item.contents && typeof item.contents === 'object' && !Array.isArray(item.contents) && Object.values(item.contents).every(x => typeof x === 'string'))))){
       throw new Error('ملف النسخة الاحتياطية غير صالح أو يحتوي على بيانات غير مكتملة.');
     }
 
@@ -947,7 +956,7 @@ function saveData(){
 
     // Export current state before touching any local data.
     exportBackup();
-    const keys = ['studyLessons','studyContents','examHistory','studyLessonTitlesEn','studyLessonContentsEn','studyDataOwner','studyExamHistoryByOwner'];
+    const keys = ['studyLessons','studyContents','examHistory','studyLessonTitlesEn','studyLessonContentsEn','studyDataOwner','studyExamHistoryByOwner','studyDataByOwner'];
     const previous = Object.fromEntries(keys.map(key => [key, localStorage.getItem(key)]));
     try{
       const oldOwner = localStorage.getItem('studyDataOwner') || '';
@@ -971,9 +980,27 @@ function saveData(){
         try { currentHistory = JSON.parse(localStorage.getItem('examHistory') || '[]'); } catch(e) {}
         mergedHistory = mergeExamHistories(currentHistory, mergedHistory);
       }
-      const accountHistories = {...(backup.accountExamHistories || {})};
-      if(backupOwner) accountHistories[backupOwner] = mergeExamHistories(accountHistories[backupOwner] || [], backup.examHistory);
+      const accountHistories = getAccountExamHistories();
+      if(backupOwner && (!activeOwner || backupOwner === activeOwner)) {
+        accountHistories[backupOwner] = mergeExamHistories(accountHistories[backupOwner] || [], backup.accountExamHistories?.[backupOwner] || backup.examHistory);
+      }
       if(activeOwner) accountHistories[activeOwner] = mergedHistory;
+
+      const accountStudyData = getAccountStudyData();
+      if(backupOwner && (!activeOwner || backupOwner === activeOwner) && backup.accountStudyData?.[backupOwner]) {
+        const archived = backup.accountStudyData[backupOwner];
+        const current = accountStudyData[backupOwner] || {};
+        accountStudyData[backupOwner] = {
+          lessons: [...new Set([...(archived.lessons || []), ...(current.lessons || [])])],
+          contents: {...(archived.contents || {}), ...(current.contents || {})},
+          lessonTitlesEn: {...(archived.lessonTitlesEn || {}), ...(current.lessonTitlesEn || {})},
+          lessonContentsEn: {...(archived.lessonContentsEn || {}), ...(current.lessonContentsEn || {})}
+        };
+      }
+      if(activeOwner) accountStudyData[activeOwner] = {
+        lessons: incomingLessons.slice(), contents: {...incomingContents},
+        lessonTitlesEn: {...incomingTitlesEn}, lessonContentsEn: {...incomingContentsEn}
+      };
 
       localStorage.setItem('studyLessons', JSON.stringify(incomingLessons));
       localStorage.setItem('studyContents', JSON.stringify(incomingContents));
@@ -981,6 +1008,7 @@ function saveData(){
       localStorage.setItem('studyLessonContentsEn', JSON.stringify(incomingContentsEn));
       localStorage.setItem('examHistory', JSON.stringify(mergedHistory));
       localStorage.setItem('studyExamHistoryByOwner', JSON.stringify(accountHistories));
+      localStorage.setItem('studyDataByOwner', JSON.stringify(accountStudyData));
       if(activeOwner) localStorage.setItem('studyDataOwner', activeOwner);
       else if(backupOwner) localStorage.setItem('studyDataOwner', backupOwner);
 
@@ -996,20 +1024,25 @@ function saveData(){
       if(studentToken && currentStudent && (!backupOwner || backupOwner === String(currentStudent.id))){
         await loadCloudLessons();
       }
+      if(!restoreStillBelongsToSameAccount()) throw new Error('تغيّر الحساب أثناء مزامنة النسخة الاحتياطية؛ أوقفنا بقية العملية لحماية الحساب الجديد.');
       showMessage('تمت استعادة ودمج النسخة الاحتياطية بنجاح.');
     }catch(error){
-      for(const key of keys){
-        if(previous[key] === null) localStorage.removeItem(key);
-        else localStorage.setItem(key, previous[key]);
+      // لا تُرجع مفاتيح الحساب السابق فوق مفاتيح حساب جديد إذا حدث تبديل أثناء طلب الشبكة.
+      if(restoreStillBelongsToSameAccount()){
+        for(const key of keys){
+          if(previous[key] === null) localStorage.removeItem(key);
+          else localStorage.setItem(key, previous[key]);
+        }
+        lessons = JSON.parse(previous.studyLessons || '[]');
+        contents = JSON.parse(previous.studyContents || '{}');
+        lessonTitlesEn = JSON.parse(previous.studyLessonTitlesEn || '{}');
+        lessonContentsEn = JSON.parse(previous.studyLessonContentsEn || '{}');
+        renderLessons();
+        renderExamHistory();
+        renderStatistics();
+        throw new Error('فشلت الاستعادة؛ أُعيدت البيانات المحلية السابقة. ' + error.message);
       }
-      lessons = JSON.parse(previous.studyLessons || '[]');
-      contents = JSON.parse(previous.studyContents || '{}');
-      lessonTitlesEn = JSON.parse(previous.studyLessonTitlesEn || '{}');
-      lessonContentsEn = JSON.parse(previous.studyLessonContentsEn || '{}');
-      renderLessons();
-      renderExamHistory();
-      renderStatistics();
-      throw new Error('فشلت الاستعادة؛ أُعيدت البيانات المحلية السابقة. ' + error.message);
+      throw new Error('توقفت الاستعادة بعد تغيّر الحساب؛ لم نكتب بيانات الحساب السابق فوق الحساب الحالي. ' + error.message);
     }
   }catch(error){
     showMessage('تعذرت استعادة النسخة الاحتياطية: ' + error.message);
@@ -1275,33 +1308,64 @@ function openLesson(i){
 }
 async function deleteLesson(i) {
   const name = lessons[i];
-
+  if (!name) return;
   if (!confirm(studyLocalized('هل تريد حذف هذه المحاضرة؟','Delete this lecture?'))) return;
 
+  const owner = currentStudent ? String(currentStudent.id) : '';
+  const token = studentToken;
+  const cloudId = owner && token ? owner + ':' + name : '';
+
+  // علّم المحاضرة كمحذوفة فوراً حتى لا ترفعها جولة مزامنة بدأت مسبقاً.
+  if (cloudId) cloudLessonDeletesInProgress.add(cloudId);
   try {
-    if (studentToken && currentStudent) {
-      await cloudRequest('delete_lesson', {
-        id: currentStudent.id + ':' + name
-      });
+    if (cloudId && cloudLessonSyncTimer) {
+      clearTimeout(cloudLessonSyncTimer);
+      cloudLessonSyncTimer = null;
     }
 
-    lessons.splice(i, 1);
+    // انتظر أي رفع سابق حتى لا ينتهي بعد طلب الحذف ويعيد إنشاء المحاضرة.
+    if (cloudId && cloudLessonSyncPromise) {
+      try { await cloudLessonSyncPromise; } catch (syncError) {
+        console.warn('انتهت جولة المزامنة السابقة بخطأ قبل الحذف:', syncError);
+      }
+    }
+
+    if (cloudId) {
+      if (studentToken !== token || !currentStudent || String(currentStudent.id) !== owner) {
+        throw new Error('تغيّر الحساب أثناء الحذف. لم نكمل العملية حفاظاً على بيانات الحساب.');
+      }
+      await cloudRequest('delete_lesson', { id: cloudId });
+      // قد يتبدل الحساب أثناء انتظار رد الخادم؛ لا تلمس بيانات الذاكرة
+      // إلا إذا ظلّت الجلسة والمالك نفسهما اللذين بدآ عملية الحذف.
+      if (studentToken !== token || !currentStudent || String(currentStudent.id) !== owner) {
+        throw new Error('تغيّر الحساب أثناء انتظار تأكيد الحذف. لم نعدّل بيانات الحساب الحالي.');
+      }
+    }
+
+    // ابحث بالاسم من جديد لأن القائمة ربما تغيّرت أثناء انتظار الشبكة.
+    const currentIndex = lessons.indexOf(name);
+    if (currentIndex !== -1) lessons.splice(currentIndex, 1);
     delete contents[name];
+    delete lessonTitlesEn[name];
+    delete lessonContentsEn[name];
 
     saveData();
+    if (owner && currentStudent && String(currentStudent.id) === owner) {
+      saveAccountStudyData(owner);
+    }
     renderLessons();
 
     if (selectedLesson === name) {
       selectedLesson = null;
       document.getElementById('studyPanel').classList.add('hidden');
     }
-
     showMessage(studyLocalized('تم حذف المحاضرة بنجاح.','Lecture deleted successfully.'));
-
   } catch (error) {
-    showMessage(studyLocalized('تعذر حذف المحاضرة من قاعدة البيانات: ','Could not delete lecture from the database: ') + error.message);
+    showMessage(studyLocalized('تعذر حذف المحاضرة: ','Could not delete lecture: ') + error.message);
+  } finally {
+    if (cloudId) cloudLessonDeletesInProgress.delete(cloudId);
   }
-  }
+}
 function showContent(){
   if(!selectedLesson)return;
   const en=getStudyAppLanguage()==='en';
@@ -1367,7 +1431,7 @@ function pacedWorkerFetch(url, options) {
 
 async function callWorker(action) {
 const selected = getSelectedText();
-const chunks = splitTextIntoChunks(selected.text, 6000);
+const chunks = splitTextIntoChunks(selected.text, 4000);
 if (!chunks.length) throw new Error('لا يوجد محتوى لتحليله.');
 
 const language = getStudyAppLanguage()==='en' ? 'English' : 'Arabic';
@@ -1394,9 +1458,7 @@ async function sendChunk(requestAction, text, count, outputType) {
   try { data = await response.json(); }
   catch (e) { throw new Error('وصل رد غير مفهوم من الخادم.'); }
   if (!response.ok || data.error || data.success === false) {
-    const error = new Error(data.details || data.error || data.message || ('خطأ بالخادم: '+response.status));
-    error.code = data.code || '';
-    throw error;
+    throw new Error(data.details || data.error || data.message || ('خطأ بالخادم: '+response.status));
   }
   if (data.result === undefined) throw new Error('الخادم لم يُرجع نتيجة متوقعة.');
   return data.result;
@@ -1464,15 +1526,7 @@ if (action === 'summary' || action === 'explain') {
       setAIStatus(language==='English'
         ? 'Connecting analyzed sections — merge round '+round+' ('+(i+1)+'/'+groups.length+')...'
         : 'جارٍ ربط الأجزاء وتحويلها إلى '+(action==='summary'?'ملخص':'شرح')+' مترابط — مرحلة الدمج '+round+' ('+(i+1)+'/'+groups.length+')...');
-      if(group.length===1) return group[0];
-      try {
-        return String(await sendChunk('synthesize_notes', group.join('\n\n━━━━━━━━━━━━━━\n\n'), 10, action));
-      } catch(error) {
-        if(error.code==='MAX_TOKENS') {
-          return group.join('\n\n━━━━━━━━━━━━━━\n\n');
-        }
-        throw error;
-      }
+      return String(await sendChunk('synthesize_notes', group.join('\n\n━━━━━━━━━━━━━━\n\n'), 10, action));
     });
     round++;
   }
@@ -1523,38 +1577,22 @@ async function translateCurrentLesson(){
   if(!selectedLesson || !contents[selectedLesson]){setAIStatus('افتح محاضرة تحتوي على نص أولاً.','error');return;}
   const btn=document.getElementById('translateLessonBtn');
   if(btn)btn.disabled=true;
-  setAIStatus('جارٍ تقسيم المحاضرة وترجمتها على مراحل لحماية النص الكامل...');
+  setAIStatus('جارٍ إنشاء ترجمة إنجليزية كاملة للمحاضرة...');
   try{
-    const source=String(contents[selectedLesson]||'');
-    const parts=splitTextIntoChunks(source,3500);
-    if(!parts.length) throw new Error('لا يوجد نص صالح للترجمة.');
-    const translatedParts=[];
-    let translatedTitle='';
-    for(let i=0;i<parts.length;i++){
-      setAIStatus('جارٍ ترجمة الجزء '+(i+1)+' من '+parts.length+'...');
-      const response=await pacedWorkerFetch(WORKER_URL,{
-        method:'POST',
-        headers:{'Content-Type':'text/plain','Authorization':'Bearer '+studentToken},
-        body:JSON.stringify({action:'translate_lesson',text:parts[i],lesson_title:selectedLesson,language:'English',target_language:'English',track:selectedTrack,part_number:i+1,total_parts:parts.length})
-      });
-      let data;
-      try{data=await response.json();}catch(e){throw new Error('وصل رد غير مفهوم أثناء ترجمة الجزء '+(i+1)+'.');}
-      if(!response.ok||data.success===false||!data.result) throw new Error(data.details||data.error||('تعذرت ترجمة الجزء '+(i+1)+'.'));
-      const translated=typeof data.result==='string'?extractJSON(data.result):data.result;
-      if(!translated||typeof translated.content!=='string'||!translated.content.trim()) throw new Error('الترجمة المستلمة للجزء '+(i+1)+' غير مكتملة؛ لم يتم حفظ أي تغيير.');
-      if(i===0) translatedTitle=String(translated.title||'').trim();
-      translatedParts.push(translated.content.trim());
-    }
-    const completeTranslation=translatedParts.join('\n\n');
-    if(!completeTranslation) throw new Error('لم تنتج ترجمة كاملة؛ لم يتم حفظ أي تغيير.');
-    await cloudRequest('save_lesson',{id:currentStudent.id+':'+selectedLesson,title:selectedLesson,content:source,title_en:translatedTitle,content_en:completeTranslation});
-    lessonTitlesEn[selectedLesson]=translatedTitle;
-    lessonContentsEn[selectedLesson]=completeTranslation;
+    const source=contents[selectedLesson];
+    const response=await pacedWorkerFetch(WORKER_URL,{method:'POST',headers:{'Content-Type':'text/plain','Authorization':'Bearer '+studentToken},body:JSON.stringify({action:'translate_lesson',text:source,lesson_title:selectedLesson,language:'English',target_language:'English',track:selectedTrack})});
+    const data=await response.json();
+    if(!response.ok||data.success===false||!data.result)throw new Error(data.error||'تعذرت ترجمة المحاضرة.');
+    const translated=typeof data.result==='string'?extractJSON(data.result):data.result;
+    if(!translated||typeof translated.content!=='string'||!translated.content.trim())throw new Error('الترجمة المستلمة غير مكتملة؛ لم يتم حفظ أي تغيير.');
+    lessonTitlesEn[selectedLesson]=String(translated.title||'').trim();
+    lessonContentsEn[selectedLesson]=translated.content;
     localStorage.setItem('studyLessonTitlesEn',JSON.stringify(lessonTitlesEn));
     localStorage.setItem('studyLessonContentsEn',JSON.stringify(lessonContentsEn));
-    if(getStudyAppLanguage()==='en')document.getElementById('currentTitle').textContent=translatedTitle||selectedLesson;
-    document.getElementById('result').textContent=getStudyAppLanguage()==='en'?completeTranslation:source;
-    setAIStatus('اكتملت ترجمة جميع الأجزاء ('+parts.length+') وحُفظت مع المحاضرة الأصلية. راجع المصطلحات الطبية قبل اعتمادها دراسياً.','ok');
+    await cloudRequest('save_lesson',{id:currentStudent.id+':'+selectedLesson,title:selectedLesson,content:source,title_en:lessonTitlesEn[selectedLesson],content_en:lessonContentsEn[selectedLesson]});
+    if(getStudyAppLanguage()==='en')document.getElementById('currentTitle').textContent=lessonTitlesEn[selectedLesson]||selectedLesson;
+    document.getElementById('result').textContent=getStudyAppLanguage()==='en'?lessonContentsEn[selectedLesson]:source;
+    setAIStatus('اكتملت الترجمة الإنجليزية وحُفظت مع المحاضرة الأصلية. راجع المصطلحات الطبية قبل اعتمادها دراسياً.','ok');
   }catch(err){setAIStatus('تعذرت ترجمة المحاضرة: '+err.message,'error');}
   finally{if(btn)btn.disabled=false;}
 }
@@ -1896,7 +1934,10 @@ async function gradeExam(){
         }
   // حفظ نتيجة الامتحان
   const examRecord = {
-    id: Date.now(),
+    // Stable unique key reused by local storage and the cloud for idempotent saves.
+    id: (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function')
+      ? globalThis.crypto.randomUUID()
+      : ('exam-' + Date.now() + '-' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)),
     lesson: selectedLesson || 'امتحان',
     date: new Date().toLocaleString(getStudyAppLanguage()==='en'?'en-US':'ar'),
     score: score,
@@ -1920,19 +1961,22 @@ async function gradeExam(){
     );
     if(currentStudent) saveAccountExamHistory(currentStudent.id, history);
 if(studentToken && currentStudent){
+  const resultSaveToken = studentToken;
+  const resultSaveOwner = String(currentStudent.id);
   const savedResult = await cloudRequest('save_result', {
+    id: examRecord.id,
     lesson_id: null,
     score: score,
     total_questions: currentQuestions.length,
     result_data: examRecord
   });
-  if(savedResult && savedResult.id){
+  if(savedResult && savedResult.id && studentToken === resultSaveToken && currentStudent && String(currentStudent.id) === resultSaveOwner){
     examRecord._cloudId = savedResult.id;
     const refreshed = JSON.parse(localStorage.getItem('examHistory') || '[]');
     const index = refreshed.findIndex(item => String(item.id) === String(examRecord.id));
     if(index >= 0) refreshed[index]._cloudId = savedResult.id;
     localStorage.setItem('examHistory', JSON.stringify(refreshed));
-    saveAccountExamHistory(currentStudent.id, refreshed);
+    saveAccountExamHistory(resultSaveOwner, refreshed);
   }
   }
     console.log('تم حفظ نتيجة الامتحان بنجاح');
@@ -3129,12 +3173,13 @@ if (logoutSection) logoutSection.remove();
   const pageDefinitions = [
 ['home',enUI?'Home':'الرئيسية'],['lectures',enUI?'My Lectures':'محاضراتي'],['summary',enUI?'Summary':'تلخيص'],['explain',enUI?'Explain Lesson':'شرح المحاضرة'],['createExam',enUI?'Create Exam':'إنشاء امتحان'],['comprehensive',enUI?'Comprehensive Exam':'امتحان شامل'],['history',enUI?'Exam History':'سجل الامتحانات'],['profile',enUI?'My Profile':'ملفي الشخصي'],['settings',enUI?'Settings':'الإعدادات'],['medicalAssistant',enUI?'Medical & Pharmacy Assistant':'المساعد الطبي والصيدلاني'],['clinicalCases',enUI?'Clinical Cases':'الحالات السريرية'],['professionalExams',enUI?'Professional Exams':'الامتحانات المهنية'],['subscription',enUI?'Subscription':'الاشتراك'],['more',enUI?'More':'المزيد']
 ];
+if (currentStudent?.role === 'admin') pageDefinitions.splice(pageDefinitions.length-1,0,['adminDashboard',enUI?'Admin Dashboard':'لوحة الإدارة']);
 
 const nav = document.createElement('nav');
 nav.className = 'app-nav';
 nav.setAttribute('aria-label', enUI?'App navigation':'التنقل داخل التطبيق');
 
-const navDefinitions = [['home',enUI?'Home':'الرئيسية'],['lectures',enUI?'My Lectures':'محاضراتي'],['profile',enUI?'My Profile':'ملفي الشخصي'],['more',enUI?'More':'المزيد']];
+const navDefinitions = [['home',enUI?'Home':'الرئيسية'],['lectures',enUI?'My Lectures':'محاضراتي'],['profile',enUI?'My Profile':'ملفي الشخصي'],...(currentStudent?.role === 'admin' ? [['adminDashboard',enUI?'Admin':'الإدارة']] : []),['more',enUI?'More':'المزيد']];
 
 navDefinitions.forEach(([key,label]) => {
 const button = document.createElement('button');
@@ -3162,6 +3207,72 @@ studentAppShell.append(nav);
     pageHost.append(page);
   });
 
+if (currentStudent?.role === 'admin' && studentPages.adminDashboard) {
+  const admin = document.createElement('div');
+  admin.className = 'profile-card';
+  admin.innerHTML = `
+    <p class="small">${enUI?'All actions are verified by the server and recorded in the audit log.':'كل العمليات تتحقق من صلاحية المدير في الخادم وتُسجل في سجل المراجعة.'}</p>
+    <div id="studyAdminStatus" class="small" aria-live="polite"></div>
+    <button type="button" class="secondary" id="studyAdminRefresh">${enUI?'Refresh dashboard':'تحديث لوحة الإدارة'}</button>
+    <h3>${enUI?'Pending payments':'طلبات الدفع المعلقة'}</h3><div id="studyAdminPayments"></div>
+    <hr><h3>${enUI?'Subscribers and accounts':'المشتركون والحسابات'}</h3>
+    <input id="studyAdminSearch" placeholder="${enUI?'Search by name, email or user ID':'ابحث بالاسم أو البريد أو رقم الحساب'}">
+    <div id="studyAdminUsers"></div>
+    <form id="studyAdminGrant" style="margin-top:12px">
+      <h4>${enUI?'Grant a subscription':'منح اشتراك'}</h4>
+      <input id="studyAdminUserId" required placeholder="${enUI?'Exact user ID':'معرّف المستخدم كما يظهر أعلاه'}">
+      <input id="studyAdminDays" type="number" min="1" max="3650" required placeholder="${enUI?'Duration in days':'المدة بالأيام'}">
+      <input id="studyAdminReason" required minlength="3" maxlength="500" placeholder="${enUI?'Reason for granting':'سبب منح الاشتراك'}">
+      <button type="submit">${enUI?'Grant subscription':'تأكيد منح الاشتراك'}</button>
+    </form>
+    <hr><h3>${enUI?'Subscription plans':'إدارة الباقات'}</h3><div id="studyAdminPlans"></div>
+    <hr><h3>${enUI?'Free access campaigns':'حملات الاستخدام المجاني'}</h3>
+    <form id="studyAdminCampaign"><input id="studyAdminCampaignName" required placeholder="${enUI?'Campaign name':'اسم الحملة'}">
+      <select id="studyAdminAudience"><option value="all">${enUI?'All users':'كل المستخدمين'}</option><option value="existing">${enUI?'Existing users':'المستخدمون الحاليون'}</option><option value="new">${enUI?'New users':'المستخدمون الجدد'}</option></select>
+      <label>${enUI?'Start':'البداية'} <input id="studyAdminCampaignStart" type="datetime-local" required></label>
+      <label>${enUI?'End':'النهاية'} <input id="studyAdminCampaignEnd" type="datetime-local" required></label>
+      <button type="submit">${enUI?'Create campaign':'إنشاء الحملة'}</button></form>
+    <div id="studyAdminCampaigns"></div>
+    <hr><h3>${enUI?'Audit log':'سجل العمليات الإدارية'}</h3><div id="studyAdminAudit"></div>
+  `;
+  studentPages.adminDashboard.append(admin);
+  const adminStatus = admin.querySelector('#studyAdminStatus');
+  const esc = value => String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  async function loadStudyAdminDashboard(search='') {
+    adminStatus.textContent = enUI?'Loading dashboard…':'جارٍ تحميل لوحة الإدارة…';
+    try {
+      const [payments,users,plans,campaigns,audit] = await Promise.all([
+        cloudRequest('admin_list_payments',{status:'pending'}),
+        cloudRequest('admin_list_subscribers',{search}),
+        cloudRequest('admin_list_plans'),
+        cloudRequest('admin_list_campaigns'),
+        cloudRequest('admin_subscription_audit')
+      ]);
+      const paymentBox=admin.querySelector('#studyAdminPayments'); paymentBox.innerHTML='';
+      (payments.payments||[]).forEach(p=>{const row=document.createElement('div');row.className='profile-card';row.style.margin='8px 0';row.innerHTML=`<b>${esc(p.name)} — ${esc(p.email)}</b><p class="small">${esc(p.plan_code)} | ${Number(p.amount_sdg).toLocaleString('en-US')} SDG | ${esc(p.payment_method)} | ${esc(p.transaction_reference)}</p><button data-approve="${esc(p.id)}">${enUI?'Approve':'اعتماد وتفعيل'}</button> <button class="secondary" data-reject="${esc(p.id)}">${enUI?'Reject':'رفض'}</button>`;paymentBox.append(row);});
+      if(!(payments.payments||[]).length) paymentBox.textContent=enUI?'No pending payments.':'لا توجد طلبات دفع معلقة.';
+      paymentBox.querySelectorAll('[data-approve],[data-reject]').forEach(b=>b.onclick=async()=>{const approve=b.hasAttribute('data-approve'),id=approve?b.dataset.approve:b.dataset.reject;if(!approve&&!confirm(enUI?'Reject this payment?':'هل تريد رفض طلب الدفع؟'))return;b.disabled=true;try{await cloudRequest('admin_review_payment',{payment_id:id,decision:approve?'approve':'reject',admin_note:''});await loadStudyAdminDashboard(admin.querySelector('#studyAdminSearch').value);}catch(e){adminStatus.textContent=e.message;b.disabled=false;}});
+      const userBox=admin.querySelector('#studyAdminUsers');userBox.innerHTML='';
+      (users.users||[]).forEach(u=>{const row=document.createElement('div');row.className='profile-card';row.style.margin='7px 0';row.innerHTML=`<b>${esc(u.name)}</b><p class="small">${esc(u.email)}<br>ID: <code>${esc(u.user_id)}</code><br>${esc(u.plan_code||'free')} — ${esc(u.status||'')}</p><button type="button" data-copy-user="${esc(u.user_id)}">${enUI?'Use this ID':'استخدم هذا الحساب للمنح'}</button>${u.subscription_id?` <button type="button" class="secondary" data-extend="${esc(u.subscription_id)}">${enUI?'Extend 30 days':'تمديد 30 يوماً'}</button> <button type="button" class="secondary" data-cancel="${esc(u.subscription_id)}">${enUI?'Cancel':'إلغاء'}</button>`:''}`;userBox.append(row);});
+      userBox.querySelectorAll('[data-copy-user]').forEach(b=>b.onclick=()=>{admin.querySelector('#studyAdminUserId').value=b.dataset.copyUser;});
+      userBox.querySelectorAll('[data-extend]').forEach(b=>b.onclick=async()=>{const reason=prompt(enUI?'Reason for extension':'سبب التمديد')||'Admin extension';try{await cloudRequest('admin_extend_subscription',{subscription_id:b.dataset.extend,duration_days:30,reason});await loadStudyAdminDashboard(admin.querySelector('#studyAdminSearch').value);}catch(e){adminStatus.textContent=e.message;}});
+      userBox.querySelectorAll('[data-cancel]').forEach(b=>b.onclick=async()=>{if(!confirm(enUI?'Cancel this subscription?':'هل تريد إلغاء الاشتراك؟'))return;try{await cloudRequest('admin_cancel_subscription',{subscription_id:b.dataset.cancel,reason:'Admin cancellation'});await loadStudyAdminDashboard(admin.querySelector('#studyAdminSearch').value);}catch(e){adminStatus.textContent=e.message;}});
+      const planBox=admin.querySelector('#studyAdminPlans');planBox.innerHTML='';
+      (plans.plans||[]).forEach(p=>{const form=document.createElement('form');form.className='profile-card';form.style.margin='8px 0';form.innerHTML=`<b>${esc(p.plan_code)}</b><input name="plan_name" required value="${esc(p.plan_name)}"><input name="duration_days" type="number" min="1" max="3650" required value="${Number(p.duration_days)}"><input name="price_sdg" type="number" min="0" required value="${Number(p.price_sdg)}"><label><input name="is_active" type="checkbox" ${p.is_active?'checked':''}> ${enUI?'Active':'مفعلة'}</label><button>${enUI?'Save plan':'حفظ الباقة'}</button>`;form.onsubmit=async ev=>{ev.preventDefault();const f=new FormData(form);try{await cloudRequest('admin_update_plan',{plan_code:p.plan_code,plan_name:f.get('plan_name'),duration_days:Number(f.get('duration_days')),price_sdg:Number(f.get('price_sdg')),is_active:f.has('is_active')});adminStatus.textContent=enUI?'Plan saved.':'تم حفظ الباقة.';await loadStudyAdminDashboard(admin.querySelector('#studyAdminSearch').value);}catch(e){adminStatus.textContent=e.message;}};planBox.append(form);});
+      const campaignBox=admin.querySelector('#studyAdminCampaigns');campaignBox.innerHTML='';(campaigns.campaigns||[]).forEach(c=>{const row=document.createElement('div');row.className='profile-card';row.style.margin='7px 0';row.innerHTML=`<b>${esc(c.campaign_name)}</b><p class="small">${esc(c.audience)} | ${esc(c.status)}<br>${esc(c.starts_at)} — ${esc(c.ends_at)}</p>${['active','scheduled'].includes(c.status)?`<button class="secondary" data-stop-campaign="${esc(c.id)}">${enUI?'Stop campaign':'إيقاف الحملة'}</button>`:''}`;campaignBox.append(row);});
+      campaignBox.querySelectorAll('[data-stop-campaign]').forEach(b=>b.onclick=async()=>{if(!confirm(enUI?'Stop this campaign?':'إيقاف الحملة؟'))return;try{await cloudRequest('admin_stop_campaign',{campaign_id:b.dataset.stopCampaign});await loadStudyAdminDashboard(admin.querySelector('#studyAdminSearch').value);}catch(e){adminStatus.textContent=e.message;}});
+      const auditBox=admin.querySelector('#studyAdminAudit');auditBox.innerHTML='';(audit.audit||[]).slice(0,50).forEach(a=>{const row=document.createElement('p');row.className='small';row.textContent=`${a.created_at} — ${a.action} — ${a.admin_name||''} — ${a.target_name||''}`;auditBox.append(row);});
+      adminStatus.textContent=(enUI?'Dashboard updated. ':'تم تحديث لوحة الإدارة. ')+(payments.payments||[]).length+(enUI?' pending payments.':' طلب دفع معلق.');
+    } catch(error) { adminStatus.textContent=(enUI?'Could not load dashboard: ':'تعذر تحميل لوحة الإدارة: ')+error.message; }
+  }
+  admin.querySelector('#studyAdminRefresh').onclick=()=>loadStudyAdminDashboard(admin.querySelector('#studyAdminSearch').value);
+  admin.querySelector('#studyAdminSearch').addEventListener('change',()=>loadStudyAdminDashboard(admin.querySelector('#studyAdminSearch').value));
+  admin.querySelector('#studyAdminGrant').onsubmit=async e=>{e.preventDefault();try{await cloudRequest('admin_grant_subscription',{user_id:admin.querySelector('#studyAdminUserId').value.trim(),duration_days:Number(admin.querySelector('#studyAdminDays').value),reason:admin.querySelector('#studyAdminReason').value.trim()});adminStatus.textContent=enUI?'Subscription granted.':'تم منح الاشتراك.';e.target.reset();await loadStudyAdminDashboard();}catch(err){adminStatus.textContent=err.message;}};
+  admin.querySelector('#studyAdminCampaign').onsubmit=async e=>{e.preventDefault();try{const start=new Date(admin.querySelector('#studyAdminCampaignStart').value),end=new Date(admin.querySelector('#studyAdminCampaignEnd').value);await cloudRequest('admin_create_campaign',{campaign_name:admin.querySelector('#studyAdminCampaignName').value.trim(),audience:admin.querySelector('#studyAdminAudience').value,starts_at:start.toISOString(),ends_at:end.toISOString()});adminStatus.textContent=enUI?'Campaign created.':'تم إنشاء الحملة.';e.target.reset();await loadStudyAdminDashboard();}catch(err){adminStatus.textContent=err.message;}};
+  admin.dataset.loaderReady='1';
+  studentPages.adminDashboard._loadDashboard=loadStudyAdminDashboard;
+}
+
 // الصفحة الرئيسية - تصميم Study Smart AI
 const homeHero = document.createElement('div');
 homeHero.className = 'welcome-dashboard';
@@ -3173,7 +3284,7 @@ homeHero.innerHTML = `
       <h2 id="dashboardGreeting">${enUI?'Welcome to Study Smart AI':'مرحباً بك في Study Smart AI'}</h2>
       <p>${enUI?'Welcome back. Wishing you success in your studies.':'مرحباً بك مجدداً، ونتمنى لك النجاح والتفوق'}</p>
     </div>
-    <div class="student-badge">⭐ ${enUI?'Student Account':'حساب الطالب'}</div>
+    <div class="student-badge">⭐ ${currentStudent?.role==='admin'?(enUI?'Administrator':'مدير النظام'):(enUI?'Student Account':'حساب الطالب')}</div>
   </div>
 `;
 
@@ -3585,6 +3696,7 @@ subscriptionCard.innerHTML = `
     <button type="submit" id="studySubSubmitBtn">${enUI?'Send for review':'إرسال للمراجعة'}</button>
     <div id="studySubPaymentMessage" class="status" hidden aria-live="polite"></div>
   </form>
+  <div style="margin-top:18px"><h3>${enUI?'My payment requests':'سجل طلبات الدفع'}</h3><div id="studySubPaymentHistory" class="dashboard-shortcuts"><p class="small">${enUI?'Loading payment history…':'جارٍ تحميل سجل الدفع…'}</p></div></div>
   <div id="studySubscriptionAdmin" hidden style="margin-top:20px;border-top:1px solid #e0eaf5;padding-top:16px">
     <h3>${enUI?'🛠️ Subscription payment review (admin)':'🛠️ مراجعة طلبات الاشتراك (المدير)'}</h3>
     <div id="studySubAdminMessage" class="small" aria-live="polite"></div>
@@ -3622,13 +3734,20 @@ async function loadStudySubscriptionPage(){
   statusBox.textContent=studyLocalized('جارٍ تحميل حالة الاشتراك…','Loading subscription status…');
   plansBox.innerHTML='';
   try{
-    const [planResult,subResult]=await Promise.all([
+    const [planResult,subResult,paymentHistoryResult]=await Promise.all([
       cloudRequest('list_subscription_plans'),
-      cloudRequest('get_my_subscription')
+      cloudRequest('get_my_subscription'),
+      cloudRequest('get_my_payment_history')
     ]);
+    const historyBox=document.getElementById('studySubPaymentHistory');
+    if(historyBox){const rows=Array.isArray(paymentHistoryResult.payments)?paymentHistoryResult.payments:[];historyBox.innerHTML='';if(!rows.length)historyBox.textContent=studyLocalized('لا توجد طلبات دفع سابقة.','No previous payment requests.');rows.forEach(p=>{const row=document.createElement('div');row.className='profile-card';row.style.margin='7px 0';row.textContent=`${p.plan_code} • ${Number(p.amount_sdg).toLocaleString('en-US')} SDG • ${p.payment_method} • ${p.status} • ${p.submitted_at}`;historyBox.append(row);});}
     const sub=subResult.subscription;
+    const upcomingSub=subResult.upcoming_subscription;
     if(sub){
       statusBox.innerHTML=studyLocalized('⭐ لديك اشتراك نشط حتى: ','⭐ Active subscription until: ')+studySubEscape(new Date(sub.expires_at).toLocaleDateString(getStudyAppLanguage()==='en'?'en':'ar'));
+      if(upcomingSub){statusBox.innerHTML+='<br>'+studyLocalized('✅ وتجديدك التالي محفوظ ويبدأ: ','✅ Your next subscription is secured and starts: ')+studySubEscape(new Date(upcomingSub.starts_at).toLocaleDateString(getStudyAppLanguage()==='en'?'en':'ar'));}
+    }else if(upcomingSub){
+      statusBox.innerHTML=studyLocalized('✅ لديك اشتراك قادم محفوظ، يبدأ بتاريخ: ','✅ You have a secured upcoming subscription starting: ')+studySubEscape(new Date(upcomingSub.starts_at).toLocaleDateString(getStudyAppLanguage()==='en'?'en':'ar'));
     }else if(subResult.free_access){
       statusBox.textContent=studyLocalized('🎁 حسابك مشمول حالياً بفترة استخدام مجانية.','🎁 Your account is currently included in a free access campaign.');
     }else{
@@ -3714,8 +3833,8 @@ subscriptionCard.querySelector('#studySubRefreshAdmin')?.addEventListener('click
     <div class="medical-upload-row">
       <label class="medical-upload-button" for="medicalCameraInput">${enUI?'📷 Take photo':'📷 تصوير بالكاميرا'}</label>
       <label class="medical-upload-button" for="medicalGalleryInput">${enUI?'🖼️ Choose image':'🖼️ اختيار صورة'}</label>
-      <input id="medicalCameraInput" type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" capture="environment" hidden>
-      <input id="medicalGalleryInput" type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" hidden>
+      <input id="medicalCameraInput" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden>
+      <input id="medicalGalleryInput" type="file" accept="image/jpeg,image/png,image/webp" hidden>
     </div>
     <div class="medical-selected-file small" id="medicalSelectedFile">${enUI?'Attach an image of a lab result, medication package, or prescription.':'يمكنك إرفاق صورة تحليل أو عبوة دواء أو وصفة.'}</div>
     <div class="medical-actions">
@@ -3838,9 +3957,9 @@ async function generateAIClinicalCase(){
       if(first<0 || last<=first) throw new Error('رد الذكاء الاصطناعي ليس بصيغة JSON المطلوبة.');
       data=JSON.parse(cleaned.slice(first,last+1));
     }
-    if(!data || !data.title || !data.scenario || !Array.isArray(data.questions) || data.questions.length<4) throw new Error('الحالة المُنشأة غير مكتملة. حاول مرة أخرى.');
-    const questions=data.questions.slice(0,4).map((q,i)=>({q:String(q.q||''),options:Array.isArray(q.options)?q.options.map(String):[],answer:Number(q.answer),why:String(q.why||'راجع البروتوكول السريري المعتمد والمراجع العلمية.')}));
-    if(questions.some(q=>!q.q || q.options.length<2 || !Number.isInteger(q.answer) || q.answer<0 || q.answer>=q.options.length)) throw new Error('بعض أسئلة الحالة غير مكتملة. أعد إنشاء الحالة.');
+    if(!data || !String(data.title||'').trim() || !String(data.scenario||'').trim() || !Array.isArray(data.questions) || data.questions.length<4) throw new Error('الحالة المُنشأة غير مكتملة. حاول مرة أخرى.');
+    const questions=data.questions.slice(0,4).map((q,i)=>({q:String(q.q||'').trim(),options:Array.isArray(q.options)?q.options.map(x=>String(x).trim()):[],answer:Number(q.answer),why:String(q.why||'راجع البروتوكول السريري المعتمد والمراجع العلمية.')}));
+    if(questions.some(q=>!q.q || q.options.length!==4 || q.options.some(option=>!option) || !Number.isInteger(q.answer) || q.answer<0 || q.answer>3)) throw new Error('بعض أسئلة الحالة لا تحتوي أربعة خيارات مكتملة. أعد إنشاء الحالة.');
     activeClinicalCase={id:'ai-'+Date.now(),title:String(data.title),specialty:String(data.specialty||specialty),level:String(data.level||level),scenario:String(data.scenario),questions};
     clinicalQuestionIndex=0;clinicalScore=0;clinicalAnswered=false;
     const body=document.getElementById('clinicalCaseBody');body.innerHTML='';
@@ -3980,7 +4099,17 @@ function nextClinicalQuestion(){
   const result = document.getElementById('clinicalResult');
   result.hidden = false;
   const en=getStudyAppLanguage()==='en';
-  result.innerHTML = en ? `<p>Case completed: ${activeClinicalCase.title}</p><strong>${clinicalScore} / ${total}</strong><p>${clinicalScore===total?'Excellent! You answered every question correctly.':'Keep practising and review the explanations to improve your performance.'}</p>` : `<p>انتهت الحالة التدريبية: ${activeClinicalCase.title}</p><strong>${clinicalScore} / ${total}</strong><p>${clinicalScore === total ? 'ممتاز! أجبت عن جميع الأسئلة بشكل صحيح.' : 'واصل التدريب وراجع تفسيرات الإجابات لتحسين أدائك.'}</p>`;
+  // استخدم textContent بدلاً من innerHTML لأن عنوان الحالة قد يأتي من محتوى مولّد.
+  result.replaceChildren();
+  const resultTitle=document.createElement('p');
+  resultTitle.textContent=(en?'Case completed: ':'انتهت الحالة التدريبية: ')+String(activeClinicalCase.title||'');
+  const resultScore=document.createElement('strong');
+  resultScore.textContent=`${clinicalScore} / ${total}`;
+  const resultNote=document.createElement('p');
+  resultNote.textContent=en
+    ? (clinicalScore===total?'Excellent! You answered every question correctly.':'Keep practising and review the explanations to improve your performance.')
+    : (clinicalScore===total?'ممتاز! أجبت عن جميع الأسئلة بشكل صحيح.':'واصل التدريب وراجع تفسيرات الإجابات لتحسين أدائك.');
+  result.append(resultTitle,resultScore,resultNote);
   saveClinicalResult({title:activeClinicalCase.title,specialty:activeClinicalCase.specialty||'عام',level:activeClinicalCase.level||'غير محدد',score:clinicalScore,total,source:String(activeClinicalCase.id||'').startsWith('ai-')?'ذكاء اصطناعي':'حالة جاهزة',date:new Date().toISOString()});
   document.getElementById('clinicalQuestionArea').hidden = true;
   document.getElementById('clinicalFeedback').hidden = true;
@@ -4026,6 +4155,7 @@ let professionalActiveAttempt = null;
 let professionalTimerHandle = null;
 let professionalTimeLeft = 0;
 let professionalAnswers = {};
+let professionalSavePromises = new Map();
 
 function professionalText(ar,en){return getStudyAppLanguage()==='en'?(String(en||'').trim()||'English version not available'):String(ar||'');}
 function professionalStatusLabel(status){const en=getStudyAppLanguage()==='en';const map={draft:en?'Draft':'مسودة',published:en?'Published':'منشور',archived:en?'Archived':'مؤرشف',pending_review:en?'Pending review':'بانتظار المراجعة',approved:en?'Approved':'معتمد',rejected:en?'Rejected':'مرفوض',completed:en?'Completed':'مكتمل',in_progress:en?'In progress':'قيد التنفيذ'};return map[String(status||'')]||String(status||'');}
@@ -4127,8 +4257,9 @@ async function startProfessionalExam(examId){
   if(!confirm(professionalText('هل تريد بدء الامتحان؟ يبدأ احتساب الوقت فور إنشاء المحاولة.','Start the exam? The timer begins as soon as the attempt is created.')))return;
   try{
     const r=await cloudRequest('student_start_exam',{exam_id:examId});
-    professionalActiveAttempt={id:r.attempt_id,exam:r.exam,questions:r.questions||[]};professionalAnswers={};
-    professionalTimeLeft=Math.max(0,Number(r.exam.duration_minutes)||0)*60;
+    professionalActiveAttempt={id:r.attempt_id,exam:r.exam,questions:r.questions||[]};professionalAnswers={};professionalSavePromises=new Map();
+    professionalTimeLeft=Math.max(0,(Number(r.exam.duration_minutes)||0)*60-(Number(r.elapsed_seconds)||0));
+    (r.saved_answers||[]).forEach(a=>{professionalAnswers[a.question_id]=Number(a.selected_option);});
     renderProfessionalAttempt();
     navigateStudentPage('professionalExams');
     startProfessionalTimer();
@@ -4141,7 +4272,7 @@ function renderProfessionalAttempt(){
   wrap.append(card);const qbox=card.querySelector('#profAttemptQuestions');
   professionalActiveAttempt.questions.forEach((q,i)=>{const item=document.createElement('div');item.className='prof-question';const options=en?(Array.isArray(q.options_en)?q.options_en:[]):(Array.isArray(q.options)?q.options:[]);
     const displayOptions=en&&options.length===0?['English option not available','English option not available','English option not available','English option not available']:options;
-    item.innerHTML='<h4>'+(en?'Question ':'السؤال ')+(i+1)+(en?' of ':' من ')+professionalActiveAttempt.questions.length+'</h4><p>'+professionalEscape(professionalText(q.question_text,q.question_text_en))+'</p>'+displayOptions.map((op,j)=>'<label class="prof-option"><input type="radio" name="profq_'+professionalEscape(q.id)+'" value="'+j+'"> <span>'+professionalEscape(op??'')+'</span></label>').join('');qbox.append(item);item.querySelectorAll('input').forEach(input=>input.onchange=()=>{professionalAnswers[q.id]=Number(input.value);});});
+    item.innerHTML='<h4>'+(en?'Question ':'السؤال ')+(i+1)+(en?' of ':' من ')+professionalActiveAttempt.questions.length+'</h4><p>'+professionalEscape(professionalText(q.question_text,q.question_text_en))+'</p>'+displayOptions.map((op,j)=>'<label class="prof-option"><input type="radio" name="profq_'+professionalEscape(q.id)+'" value="'+j+'"> <span>'+professionalEscape(op??'')+'</span></label>').join('');qbox.append(item);item.querySelectorAll('input').forEach(input=>{if(professionalAnswers[q.id]===Number(input.value))input.checked=true;input.onchange=()=>{professionalAnswers[q.id]=Number(input.value);const previous=professionalSavePromises.get(q.id)||Promise.resolve();const save=previous.catch(()=>{}).then(()=>cloudRequest('student_save_exam_answer',{attempt_id:professionalActiveAttempt.id,question_id:q.id,selected_option:Number(input.value)}));professionalSavePromises.set(q.id,save);save.catch(e=>professionalMessage(e.message,'error'));};});});
   card.querySelector('#profSubmitAttempt').onclick=()=>submitProfessionalExam(false);
 }
 function startProfessionalTimer(){
@@ -4155,9 +4286,10 @@ async function submitProfessionalExam(expired){
   if(!expired&&!confirm(professionalText('تأكيد تسليم الامتحان؟ لن تتمكن من تعديل الإجابات بعد التسليم.','Submit the exam? You will not be able to change your answers afterward.'))){if(btn)btn.disabled=false;return;}
   clearInterval(professionalTimerHandle);
   try{
-    const answers=Object.entries(professionalAnswers).map(([question_id,selected_option])=>({question_id,selected_option}));
-    const r=await cloudRequest('student_submit_exam',{attempt_id:professionalActiveAttempt.id,answers});
-    professionalActiveAttempt=null;professionalAnswers={};
+    const pendingSaves=await Promise.allSettled(Array.from(professionalSavePromises.values()));
+    if(!expired&&pendingSaves.some(x=>x.status==='rejected'))throw new Error(professionalText('تعذر حفظ إجابة أو أكثر. تحقق من الاتصال ثم حاول التسليم مرة أخرى.','One or more answers could not be saved. Check your connection and try submitting again.'));
+    const r=await cloudRequest('student_submit_exam',{attempt_id:professionalActiveAttempt.id});
+    professionalActiveAttempt=null;professionalAnswers={};professionalSavePromises=new Map();
     renderProfessionalResult(r.result,professionalText('تم التسليم.','Exam submitted.'));
   }catch(e){if(btn)btn.disabled=false;professionalMessage(e.message,'error');}
 }
@@ -4169,7 +4301,7 @@ function renderProfessionalResult(result,message){
 async function loadProfessionalHistory(){
   const box=document.getElementById('profHistoryList');if(!box)return;const en=getStudyAppLanguage()==='en';box.textContent=professionalText('جاري تحميل السجل...','Loading attempt history...');
   try{const r=await cloudRequest('student_exam_history');box.innerHTML='';const rows=r.history||[];if(!rows.length){box.textContent=professionalText('لا توجد محاولات مسجلة بعد.','No attempts have been recorded yet.');return;}
-    rows.forEach(x=>{const item=document.createElement('div');item.className='prof-item';item.innerHTML='<h4>'+professionalEscape(professionalText(x.exam_title,x.exam_title_en))+'</h4><p class="prof-muted">'+professionalEscape(x.started_at||'')+' • '+professionalEscape(professionalStatusLabel(x.status))+' • '+Number(x.score||0)+'/'+Number(x.total_questions||0)+' ('+Number(x.percentage||0)+'%)</p><button type="button" class="secondary" data-prof-review="'+professionalEscape(x.attempt_id)+'">'+professionalText('مراجعة الإجابات','Review answers')+'</button>';box.append(item);});
+    rows.forEach(x=>{const item=document.createElement('div');item.className='prof-item';const canReview=['submitted','expired'].includes(String(x.status||'').toLowerCase());const reviewButton=canReview?'<button type="button" class="secondary" data-prof-review="'+professionalEscape(x.attempt_id)+'">'+professionalText('مراجعة الإجابات','Review answers')+'</button>':'<p class="prof-muted">'+professionalText('هذه المحاولة لم تُسلّم بعد، لذلك لا تتوفر مراجعة الإجابات حالياً.','This attempt has not been submitted, so answer review is not available yet.')+'</p>';item.innerHTML='<h4>'+professionalEscape(professionalText(x.exam_title,x.exam_title_en))+'</h4><p class="prof-muted">'+professionalEscape(x.started_at||'')+' • '+professionalEscape(professionalStatusLabel(x.status))+' • '+Number(x.score||0)+'/'+Number(x.total_questions||0)+' ('+Number(x.percentage||0)+'%)</p>'+reviewButton;box.append(item);});
     box.querySelectorAll('[data-prof-review]').forEach(b=>b.onclick=()=>reviewProfessionalAttempt(b.dataset.profReview));
   }catch(e){box.textContent=e.message;}
 }
@@ -4339,6 +4471,7 @@ function navigateStudentPage(pageName, options = {}) {
   window.scrollTo({top:0,behavior:'smooth'});
   if (pageName === 'professionalExams') loadProfessionalExamsPage();
   if (pageName === 'subscription') loadStudySubscriptionPage();
+  if (pageName === 'adminDashboard' && currentStudent?.role === 'admin') { studentPages.adminDashboard?._loadDashboard?.(); }
 }
 
 function transliterateStudentName(name){
@@ -4534,6 +4667,11 @@ async function loginStudent() {
     studentToken = result.token;
     currentStudent = result.user;
     syncStudentTrackFromAccount();
+    // اعرض سجل التدريب السريري للحساب المستعاد فقط، ولا تترك سجل الزائر ظاهراً.
+    renderClinicalHistory();
+    // حمّل سجل المساعد الخاص بالحساب بعد تحديد هوية المستخدم،
+    // بدلاً من إبقاء سجل وضع الزائر الذي حُمّل عند فتح التطبيق.
+    loadMedicalHistory();
     localStorage.setItem('studyAuthToken', studentToken);
     status.textContent = studyLocalized('تم تسجيل الدخول بنجاح.','Signed in successfully.');
     try {
@@ -4541,6 +4679,17 @@ async function loginStudent() {
       showStudentApp();
     } catch (error) {
       console.error('Cloud lessons error:', error);
+      const previousOwner = localStorage.getItem('studyDataOwner');
+      if (previousOwner && String(previousOwner) !== String(currentStudent?.id || '')) {
+        // لا تعرض بيانات الحساب السابق إذا فشل تحميل بيانات الحساب الجديد.
+        // نحتفظ بالبيانات المحلية كما هي، ونطلب إعادة الدخول عند توفر الاتصال.
+        studentToken = '';
+        currentStudent = null;
+        localStorage.removeItem('studyAuthToken');
+        showLoginPanel();
+        status.textContent = studyLocalized('تم التحقق من الحساب، لكن تعذر تحميل بياناته. لم نعرض بيانات الحساب السابق حفاظاً على الخصوصية. أعد تسجيل الدخول عند توفر الإنترنت.','Your account was verified, but its data could not be loaded. Previous account data was hidden for privacy. Sign in again when online.');
+        return;
+      }
       showStudentApp();
       window.alert(studyLocalized('تم تسجيل الدخول، لكن تعذّر تحميل المحاضرات والنتائج من السحابة. بياناتك لم تُحذف. تحقق من الإنترنت ثم أعد تحميل الصفحة.','You signed in, but lessons and results could not be loaded from the cloud. Your data has not been deleted. Check your connection and reload the page.') + (getStudyAppLanguage()==='en' && error?.message && !/[\u0600-\u06FF]/.test(error.message) ? '\n\n'+error.message : ''));
     }
@@ -4655,9 +4804,26 @@ function renderMedicalHistory(){
 function setMedicalImage(file){
   const preview = document.getElementById('medicalImagePreview');
   const label = document.getElementById('medicalSelectedFile');
-  if(!file){ medicalSelectedImage = null; preview.hidden = true; preview.textContent = ''; label.textContent = 'يمكنك إرفاق صورة تحليل أو عبوة دواء أو وصفة.'; return; }
-  if(!['image/jpeg','image/png','image/webp'].includes(file.type)){ alert('الصيغ المدعومة هي JPG وPNG وWebP فقط.'); return; }
-  if(file.size > 6 * 1024 * 1024){ alert('حجم الصورة أكبر من 6 ميجابايت. اختر صورة أصغر.'); return; }
+  const clearInputs = () => {
+    const camera = document.getElementById('medicalCameraInput');
+    const gallery = document.getElementById('medicalGalleryInput');
+    if(camera) camera.value = '';
+    if(gallery) gallery.value = '';
+  };
+  if(!file){ medicalSelectedImage = null; preview.hidden = true; preview.textContent = ''; label.textContent = getStudyAppLanguage()==='en' ? 'Attach an image of a lab result, medication package, or prescription.' : 'يمكنك إرفاق صورة تحليل أو عبوة دواء أو وصفة.'; return; }
+  // لا نحتفظ بصورة قديمة إذا اختار المستخدم ملفاً جديداً غير صالح.
+  if(!file.type || !['image/jpeg','image/png','image/webp'].includes(file.type.toLowerCase())){
+    medicalSelectedImage = null; preview.hidden = true; preview.textContent = '';
+    label.textContent = getStudyAppLanguage()==='en' ? 'No image selected. Use JPG, PNG, or WEBP.' : 'لم يتم اختيار صورة. استخدم JPG أو PNG أو WEBP.';
+    clearInputs(); alert(getStudyAppLanguage()==='en' ? 'Unsupported image format. Use JPG, PNG, or WEBP.' : 'صيغة الصورة غير مدعومة. استخدم JPG أو PNG أو WEBP.');
+    return;
+  }
+  if(file.size > 6 * 1024 * 1024){
+    medicalSelectedImage = null; preview.hidden = true; preview.textContent = '';
+    label.textContent = getStudyAppLanguage()==='en' ? 'No image selected. Maximum size is 6 MB.' : 'لم يتم اختيار صورة. الحد الأقصى 6 ميجابايت.';
+    clearInputs(); alert(getStudyAppLanguage()==='en' ? 'Image is larger than 6 MB. Choose a smaller image.' : 'حجم الصورة أكبر من 6 ميجابايت. اختر صورة أصغر.');
+    return;
+  }
   medicalSelectedImage = file;
   label.textContent = 'الصورة المختارة: ' + file.name;
   preview.textContent = '';
@@ -4730,6 +4896,12 @@ async function sendMedicalQuestion(){
   const prompt = (input?.value || '').trim();
   if(!prompt && !medicalSelectedImage){ alert(studyLocalized('اكتب سؤالك أو أرفق صورة أولاً.','Type your question or attach an image first.')); return; }
   if(!studentToken || !currentStudent){ alert(studyLocalized('يرجى تسجيل الدخول أولاً.','Please log in first.')); return; }
+  // ثبّت هوية الحساب والجلسة طوال الطلب حتى لا يُحفظ رد متأخر
+  // في سجل الزائر أو في سجل حساب آخر بعد تسجيل الخروج/تبديل الحساب.
+  const requestOwnerId = String(currentStudent.id);
+  const requestToken = studentToken;
+  const requestStillBelongsToCurrentAccount = () =>
+    !!currentStudent && String(currentStudent.id) === requestOwnerId && studentToken === requestToken;
   const lectureTitle = document.getElementById('medicalLectureSelect')?.value || '';
   const appEnglish = getStudyAppLanguage()==='en';
   if(appEnglish && lectureTitle && (!lessonContentsEn[lectureTitle] || !lessonTitlesEn[lectureTitle])){ alert('This lecture does not have a complete English translation yet. Open the lecture and create its English translation first.'); return; }
@@ -4759,6 +4931,9 @@ async function sendMedicalQuestion(){
       image: imageData,
       conversation: medicalChatHistory.slice(0,-1).slice(-12).map(item => ({role:item.role,content:item.text}))
     });
+    // قد يكون المستخدم سجّل الخروج أو بدّل الحساب أثناء انتظار الخادم.
+    // تجاهل الرد عندها ولا تضعه في سجل أي حساب آخر.
+    if(!requestStillBelongsToCurrentAccount()) return;
     const answer = result.answer || result.response || result.text || result.message || result.result;
     if(!answer) throw new Error(studyLocalized('وصل رد غير مكتمل من الخادم.','The server returned an incomplete response.'));
     const assistantMessage = {role:'assistant',text:String(answer),at:Date.now()};
@@ -4778,13 +4953,18 @@ async function sendMedicalQuestion(){
     const galleryInput = document.getElementById('medicalGalleryInput');
     if(cameraInput) cameraInput.value = ''; if(galleryInput) galleryInput.value = '';
   }catch(error){
-    // إزالة رسالة المستخدم غير المجاب عنها من السجل لتجنب تكرارها في المحادثة القادمة.
-    const last = medicalChatHistory[medicalChatHistory.length-1];
-    if(last && last.role === 'user') medicalChatHistory.pop();
-    saveMedicalHistory(); renderMedicalHistory();
-    if(status){ status.className = 'status error'; status.textContent = studyLocalized('تعذر الحصول على الإجابة حالياً: ','Could not get an answer right now: ') + error.message; }
-    if(input) input.value = prompt;
-  }finally{ if(send) send.disabled = false; }
+    // لا تلمس سجل الواجهة إذا تغيّرت هوية الحساب أثناء الطلب.
+    if(requestStillBelongsToCurrentAccount()){
+      // إزالة رسالة المستخدم غير المجاب عنها من السجل لتجنب تكرارها في المحادثة القادمة.
+      const last = medicalChatHistory[medicalChatHistory.length-1];
+      if(last && last.role === 'user') medicalChatHistory.pop();
+      saveMedicalHistory(); renderMedicalHistory();
+      if(status){ status.className = 'status error'; status.textContent = studyLocalized('تعذر الحصول على الإجابة حالياً: ','Could not get an answer right now: ') + error.message; }
+      if(input) input.value = prompt;
+    }
+  }finally{
+    if(send && requestStillBelongsToCurrentAccount()) send.disabled = false;
+  }
 }
 
 function showResetPasswordPanel() {
@@ -4792,6 +4972,36 @@ function showResetPasswordPanel() {
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', showResetPasswordPanel); else showResetPasswordPanel();
+function getAccountStudyData(){
+  try {
+    const value = JSON.parse(localStorage.getItem('studyDataByOwner') || '{}');
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch(error) { return {}; }
+}
+function saveAccountStudyData(owner){
+  if(!owner) return;
+  const all = getAccountStudyData();
+  all[String(owner)] = {
+    lessons: Array.isArray(lessons) ? lessons.slice() : [],
+    contents: contents && typeof contents === 'object' ? {...contents} : {},
+    lessonTitlesEn: lessonTitlesEn && typeof lessonTitlesEn === 'object' ? {...lessonTitlesEn} : {},
+    lessonContentsEn: lessonContentsEn && typeof lessonContentsEn === 'object' ? {...lessonContentsEn} : {}
+  };
+  try { localStorage.setItem('studyDataByOwner', JSON.stringify(all)); }
+  catch(error) { console.warn('تعذر حفظ نسخة بيانات الحساب محلياً', error); }
+}
+function restoreAccountStudyData(owner){
+  const saved = getAccountStudyData()[String(owner)] || {};
+  lessons = Array.isArray(saved.lessons) ? saved.lessons.slice() : [];
+  contents = saved.contents && typeof saved.contents === 'object' && !Array.isArray(saved.contents) ? {...saved.contents} : {};
+  lessonTitlesEn = saved.lessonTitlesEn && typeof saved.lessonTitlesEn === 'object' && !Array.isArray(saved.lessonTitlesEn) ? {...saved.lessonTitlesEn} : {};
+  lessonContentsEn = saved.lessonContentsEn && typeof saved.lessonContentsEn === 'object' && !Array.isArray(saved.lessonContentsEn) ? {...saved.lessonContentsEn} : {};
+  localStorage.setItem('studyLessons', JSON.stringify(lessons));
+  localStorage.setItem('studyContents', JSON.stringify(contents));
+  localStorage.setItem('studyLessonTitlesEn', JSON.stringify(lessonTitlesEn));
+  localStorage.setItem('studyLessonContentsEn', JSON.stringify(lessonContentsEn));
+}
+
 function getAccountExamHistories(){
   try {
     const value = JSON.parse(localStorage.getItem('studyExamHistoryByOwner') || '{}');
@@ -4827,23 +5037,41 @@ function mergeExamHistories(first, second){
 
 async function loadCloudLessons() {
   const owner = localStorage.getItem('studyDataOwner');
+  // Capture the authenticated identity for the entire lessons + exam-history sync.
+  const syncToken = studentToken;
+  const syncOwner = currentStudent && currentStudent.id ? String(currentStudent.id) : '';
+  const assertSameSyncAccount = () => {
+    if (!syncToken || studentToken !== syncToken || !currentStudent || String(currentStudent.id) !== syncOwner) {
+      throw new Error('تغيّر الحساب أثناء المزامنة؛ تجاهلنا بقية الاستجابة القديمة حفاظاً على بيانات الحساب الحالي.');
+    }
+  };
+  // ثبّت هوية الجلسة التي بدأت بها القراءة؛ قد يبدّل المستخدم الحساب
+  // بينما طلب الشبكة معلّق، فلا نسمح لرد الحساب السابق بتعديل بيانات الجديد.
+  const requestToken = syncToken;
+  const requestOwner = syncOwner;
+  if (!requestToken || !requestOwner) throw new Error('لا توجد جلسة حساب صالحة لمزامنة المحاضرات.');
 
   // لا ندمج بيانات حسابين مختلفين. نجلب بيانات الحساب الجديد أولاً،
   // ثم نفصل البيانات المحلية القديمة بعد نجاح الاستجابة فقط.
   const result = await cloudRequest('list_lessons');
+  if (studentToken !== requestToken || !currentStudent || String(currentStudent.id) !== requestOwner) {
+    throw new Error('تغيّر الحساب أثناء تحميل المحاضرات؛ تجاهلنا الاستجابة القديمة حفاظاً على بيانات الحساب الحالي.');
+  }
   if (!result || !Array.isArray(result.lessons)) {
     throw new Error('استجابة المحاضرات من الخادم غير مكتملة؛ لم يتم تغيير البيانات المحلية.');
   }
 
-  if (owner && owner !== currentStudent.id) {
-    lessons = [];
-    contents = {};
-    lessonTitlesEn = {};
-    lessonContentsEn = {};
-    localStorage.setItem('studyLessonTitlesEn','{}');
-    localStorage.setItem('studyLessonContentsEn','{}');
-    localStorage.setItem('studyLessons', '[]');
-    localStorage.setItem('studyContents', '{}');
+  if (owner && String(owner) !== String(currentStudent.id)) {
+    // Archive the previous account's unsynced local lessons before switching.
+    saveAccountStudyData(owner);
+    // Restore only the new account's own local copy; never mix two accounts.
+    restoreAccountStudyData(currentStudent.id);
+    const accountHistories = getAccountExamHistories();
+    localStorage.setItem('examHistory', JSON.stringify(accountHistories[String(currentStudent.id)] || []));
+  } else if (!owner) {
+    // Logout clears active keys, not the per-account archives. Restore the
+    // signed-in account's own lessons and histories before merging cloud data.
+    restoreAccountStudyData(currentStudent.id);
     const accountHistories = getAccountExamHistories();
     localStorage.setItem('examHistory', JSON.stringify(accountHistories[String(currentStudent.id)] || []));
   }
@@ -4875,6 +5103,7 @@ async function loadCloudLessons() {
 
   // ارفع المحاضرات المحلية غير الموجودة في السحابة دون حذف أي سجل سحابي.
   await syncCloudLessons();
+  assertSameSyncAccount();
   renderLessons();
   let localHistory = [];
   try {
@@ -4884,6 +5113,7 @@ async function loadCloudLessons() {
 
   // اقرأ السجل السحابي وتحقق من الاستجابة قبل استبدال أي سجل محلي.
   const cloudData = await cloudRequest('list_results');
+  assertSameSyncAccount();
   if (!cloudData || !Array.isArray(cloudData.results)) {
     throw new Error('استجابة سجل الامتحانات من الخادم غير مكتملة؛ احتفظنا بالسجل المحلي.');
   }
@@ -4900,37 +5130,78 @@ async function loadCloudLessons() {
   for (const record of mergedHistory) {
     if (!cloudIds.has(String(record.id))) {
       await cloudRequest('save_result', {
+        id: record.id,
         lesson_id: null,
         score: record.score,
         total_questions: record.total,
         result_data: record
       });
+      assertSameSyncAccount();
     }
   }
 
   // أعد القراءة للحصول على معرّفات صفوف السحابة وربطها بالسجل المحلي.
   const updatedResults = await cloudRequest('list_results');
+  assertSameSyncAccount();
   if (!updatedResults || !Array.isArray(updatedResults.results)) {
     throw new Error('تعذرت مراجعة السجل السحابي بعد المزامنة؛ لم نحذف السجل المحلي.');
   }
   mergedHistory = mergeExamHistories(mergedHistory, decodeCloudHistory(updatedResults.results));
+  assertSameSyncAccount();
   localStorage.setItem('examHistory', JSON.stringify(mergedHistory));
   saveAccountExamHistory(currentStudent.id, mergedHistory);
 renderExamHistory();
 renderStatistics();
 }
 
+let cloudLessonSyncTimer = null;
+let cloudLessonSyncPromise = null;
+let cloudLessonSyncPending = false;
+// Prevent an in-flight snapshot from recreating a lesson while its deletion is running.
+const cloudLessonDeletesInProgress = new Set();
+function scheduleCloudLessonSync() {
+  if (cloudLessonSyncTimer) clearTimeout(cloudLessonSyncTimer);
+  cloudLessonSyncTimer = setTimeout(() => {
+    cloudLessonSyncTimer = null;
+    syncCloudLessons().catch(error => {
+      console.error('Cloud save error:', error);
+      showMessage('تم الحفظ في الهاتف، لكن تعذر الحفظ السحابي. ستتم المحاولة عند الحفظ مرة أخرى.');
+    });
+  }, 900);
+}
 async function syncCloudLessons() {
   if (!studentToken || !currentStudent) return;
-
-  for (const name of lessons) {
-    await cloudRequest('save_lesson', {
-      id: currentStudent.id + ':' + name,
-      title: name,
-      content: contents[name] || '',
-      title_en: lessonTitlesEn[name] || '',
-      content_en: lessonContentsEn[name] || ''
-    });
+  // امنع تشغيل مزامنتين متداخلتين؛ الطلبات الجديدة تعلّم الجولة الحالية
+  // بوجود تغييرات إضافية لتُرفع بعدها بلقطة بيانات حديثة.
+  if (cloudLessonSyncPromise) {
+    cloudLessonSyncPending = true;
+    return cloudLessonSyncPromise;
+  }
+  cloudLessonSyncPromise = (async () => {
+    do {
+      cloudLessonSyncPending = false;
+      const syncToken = studentToken;
+      const syncOwner = String(currentStudent.id);
+      const snapshot = Array.isArray(lessons) ? lessons.map(name => ({
+        id: syncOwner + ':' + name,
+        title: name,
+        content: contents[name] || '',
+        title_en: lessonTitlesEn[name] || '',
+        content_en: lessonContentsEn[name] || ''
+      })) : [];
+      for (const lesson of snapshot) {
+        // لا تسمح لعملية بدأت بحساب قديم بالاستمرار بعد تبديل الحساب.
+        if (studentToken !== syncToken || !currentStudent || String(currentStudent.id) !== syncOwner) break;
+        // قد تكون المحاضرة حُذفت بعد تكوين اللقطة وقبل الوصول إلى رفعها.
+        if (cloudLessonDeletesInProgress.has(lesson.id)) continue;
+        await cloudRequest('save_lesson', lesson);
+      }
+    } while (cloudLessonSyncPending && studentToken && currentStudent);
+  })();
+  try {
+    await cloudLessonSyncPromise;
+  } finally {
+    cloudLessonSyncPromise = null;
   }
 }
 async function restoreStudentSession() {
@@ -4957,12 +5228,26 @@ async function restoreStudentSession() {
 
     currentStudent = result.user;
     syncStudentTrackFromAccount();
+    // اعرض سجل التدريب السريري للحساب المستعاد فقط.
+    renderClinicalHistory();
+    // استرجاع سجل المساعد الطبي الصحيح عند استعادة جلسة محفوظة.
+    loadMedicalHistory();
 
 try {
   await loadCloudLessons();
   showStudentApp();
 } catch (error) {
   console.error('Cloud lessons error:', error);
+  const previousOwner = localStorage.getItem('studyDataOwner');
+  if (previousOwner && String(previousOwner) !== String(currentStudent?.id || '')) {
+    // لا تعرض بيانات حساب آخر عند تعذر تحميل الحساب الذي استُعيدت جلسته.
+    studentToken = '';
+    currentStudent = null;
+    localStorage.removeItem('studyAuthToken');
+    showLoginPanel();
+    window.alert('تعذر تحميل بيانات الحساب المستعاد. أخفينا بيانات الحساب السابق حفاظاً على الخصوصية، ولم نحذفها. أعد تسجيل الدخول عند توفر الإنترنت.');
+    return;
+  }
   showStudentApp();
   window.alert('تم استرجاع جلسة الدخول، لكن تعذّر تحميل المحاضرات والنتائج من السحابة. بياناتك لم تُحذف. تحقق من الإنترنت ثم أعد تحميل الصفحة.\n\n' + error.message);
 }
@@ -4976,11 +5261,19 @@ try {
 }
 function logoutStudent() {
   if(currentStudent){
-    try { saveAccountExamHistory(currentStudent.id, JSON.parse(localStorage.getItem('examHistory') || '[]')); }
-    catch(error) {}
+    try {
+      saveAccountExamHistory(currentStudent.id, JSON.parse(localStorage.getItem('examHistory') || '[]'));
+      saveAccountStudyData(currentStudent.id);
+    } catch(error) {}
   }
   studentToken = '';
   currentStudent = null;
+  // أفرغ الذاكرة المعروضة عند الخروج فقط؛ لا تحذف سجل الحساب المحفوظ.
+  medicalChatHistory = [];
+  renderMedicalHistory();
+  setMedicalImage(null);
+  // بعد تصفير هوية الحساب، أعد عرض سجل الزائر لا سجل الحساب السابق.
+  renderClinicalHistory();
 
   localStorage.removeItem('studyAuthToken');
   localStorage.removeItem('studyDataOwner');
