@@ -650,7 +650,7 @@ body:has(#studentAppShell:not([hidden])) > header {
   >
 </section>
   <section class="card" hidden><h2>محاضراتي</h2><div id="lessons"><p class="small">لا توجد محاضرات بعد.</p></div></section>
-<section id="studyPanel" class="card hidden"><h2 id="currentTitle">المحاضرة</h2><div class="row"><button class="secondary" onclick="showContent()">عرض النص المستخرج</button><button class="secondary" id="translateLessonBtn" onclick="translateCurrentLesson()">إنشاء ترجمة إنجليزية للمحاضرة</button></div><hr><h2>إعدادات الذكاء الاصطناعي</h2><label class="field" for="language">لغة الناتج</label><select id="language"><option value="Arabic">العربية</option><option value="English">English</option></select><label class="field" for="difficulty">مستوى الامتحان</label><select id="difficulty"><option value="Easy">سهل</option><option value="Medium" selected>متوسط</option><option value="Hard">صعب</option></select><label class="field" for="questionCount">عدد الأسئلة</label><select id="questionCount"><option>5</option><option selected>10</option><option>15</option><option>20</option></select><hr><div class="row"><button id="summaryBtn" onclick="runAI('summary')">تلخيص بالذكاء الاصطناعي</button><button id="explainBtn" class="secondary" onclick="runAI('explain')">شرح المحاضرة</button><button id="examBtn" class="secondary" onclick="generateAIExam()">إنشاء امتحان من المحاضرة</button><button id="comprehensiveExamBtn" onclick="generateComprehensiveExam()">إنشاء امتحان شامل</button></div><div id="result" aria-live="polite"></div><div id="aiStatus" class="status hidden" aria-live="polite"></div></section>
+<section id="studyPanel" class="card hidden"><h2 id="currentTitle">المحاضرة</h2><div class="row"><button class="secondary" onclick="showContent()">عرض النص المستخرج</button><button class="secondary" id="translateLessonBtn" onclick="translateCurrentLesson()">إنشاء ترجمة إنجليزية للمحاضرة</button></div><hr><h2>إعدادات إنشاء الامتحان (يمكن تعديلها من هنا)</h2><label class="field" for="language">لغة الناتج</label><select id="language"><option value="Arabic">العربية</option><option value="English">English</option></select><label class="field" for="difficulty">مستوى الامتحان</label><select id="difficulty"><option value="Easy">سهل</option><option value="Medium" selected>متوسط</option><option value="Hard">صعب</option></select><label class="field" for="questionCount">عدد الأسئلة</label><select id="questionCount"><option>5</option><option selected>10</option><option>15</option><option>20</option><option>25</option><option>30</option><option>40</option><option>50</option></select><hr><div class="row"><button id="summaryBtn" onclick="runAI('summary')">تلخيص بالذكاء الاصطناعي</button><button id="explainBtn" class="secondary" onclick="runAI('explain')">شرح المحاضرة</button><button id="examBtn" class="secondary" onclick="generateAIExam()">إنشاء امتحان من المحاضرة</button><button id="comprehensiveExamBtn" onclick="generateComprehensiveExam()">إنشاء امتحان شامل</button></div><div id="result" aria-live="polite"></div><div id="aiStatus" class="status hidden" aria-live="polite"></div></section>
 <section id="examPanel" class="card hidden"><h2>امتحان المحاضرة <span class="badge">MCQ</span></h2><p id="examNote" class="small">اختر إجابة واحدة لكل سؤال، ثم اضغط على التصحيح.</p><div id="questionCounter" class="badge">السؤال 1 من 10</div>
 <div id="examTimer" class="badge">الوقت: 00:00</div>
 <div id="examQuestions"></div>
@@ -1429,16 +1429,48 @@ function pacedWorkerFetch(url, options) {
   return current;
 }
 
+let studyUsageSessionId = '';
+function newStudyUsageSession(){
+  studyUsageSessionId = 'use_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2,12);
+  return studyUsageSessionId;
+}
+async function studyHasPaidAccess(){
+  if(currentStudent?.role==='admin') return true;
+  try{
+    const r=await cloudRequest('get_my_subscription');
+    const now=Date.now();
+    return !!(r.subscription && Date.parse(r.subscription.starts_at)<=now && Date.parse(r.subscription.expires_at)>now) || !!r.free_access;
+  }catch(_){return false;}
+}
+function showStudySubscriptionPrompt(message){
+  const en=getStudyAppLanguage()==='en';
+  const text=message || (en?'This feature requires a subscription. Choose one of the available plans.':'الميزة دي محتاجة اشتراك. افتح صفحة الاشتراك وشوف الباقات المتاحة.');
+  if(typeof setAIStatus==='function') setAIStatus(text,'error');
+  if(confirm(text+'\n\n'+(en?'Open subscription plans now?':'تفتح صفحة الاشتراك الآن؟'))) navigateStudentPage('subscription');
+}
+
 async function callWorker(action) {
 const selected = getSelectedText();
-const chunks = splitTextIntoChunks(selected.text, 4000);
+const hasPaid = await studyHasPaidAccess();
+let sourceText = selected.text;
+let summaryPartial = false;
+let chunks = splitTextIntoChunks(sourceText, 4000);
+// Free summaries: full access for short lessons (1–2 parts); for large lessons (3+ parts),
+// summarize only the first half and clearly explain how to unlock the full summary.
+if (!hasPaid && action === 'summary' && chunks.length >= 3) {
+  summaryPartial = true;
+  chunks = chunks.slice(0, Math.ceil(chunks.length / 2));
+  sourceText = chunks.join('\n\n');
+}
+const usageSessionId = newStudyUsageSession();
 if (!chunks.length) throw new Error('لا يوجد محتوى لتحليله.');
 
 const language = getStudyAppLanguage()==='en' ? 'English' : 'Arabic';
 const languageSelect=document.getElementById('language');
 if(languageSelect) languageSelect.value=language;
 const difficulty = document.getElementById('difficulty').value;
-const totalCount = Math.min(50, Math.max(1, Number(document.getElementById('questionCount').value) || 10));
+const requestedCount = Math.min(50, Math.max(1, Number(document.getElementById('questionCount').value) || 10));
+const totalCount = hasPaid ? requestedCount : Math.min(20, requestedCount);
 
 async function sendChunk(requestAction, text, count, outputType) {
   const response = await pacedWorkerFetch(WORKER_URL, {
@@ -1451,7 +1483,8 @@ async function sendChunk(requestAction, text, count, outputType) {
       language,
       count,
       difficulty,
-      output_type: outputType
+      output_type: outputType,
+      usage_session_id: usageSessionId
     })
   });
   let data;
@@ -1532,9 +1565,7 @@ if (action === 'summary' || action === 'explain') {
   }
   return {
     data:{success:true,action,result:level[0]},
-    warning: language==='English'
-      ? 'All '+chunks.length+' source sections were analyzed and then organized into one connected result.'
-      : 'تمت مراجعة جميع أجزاء المحاضرة ('+chunks.length+' جزءاً) ثم ربط نتائجها في نتيجة واحدة منظمة.'
+    warning: (summaryPartial ? (language==='English' ? 'This is a partial summary of the first half of a large lecture. Subscribe to unlock the complete summary.' : 'ده تلخيص جزئي للنصف الأول من محاضرة كبيرة. اشترك عشان تحصل على تلخيص المحاضرة كاملة.') : (language==='English' ? 'The full lecture was summarized.' : 'تم تلخيص المحاضرة كاملة.'))
   };
 }
 
@@ -1559,9 +1590,7 @@ if (action === 'exam' || action === 'quiz') {
   if(!candidates.length) throw new Error('لم يتم إنشاء أسئلة صالحة من محتوى المحاضرة.');
   return {
     data:{success:true,action,result:JSON.stringify({questions:candidates})},
-    warning: language==='English'
-      ? 'All '+chunks.length+' lecture sections were sent for review. '+candidates.length+' questions were selected from across the lecture.'
-      : 'تمت مراجعة جميع أجزاء المحاضرة، واختيار '+candidates.length+' سؤالاً موزعاً على محتواها. العدد المحدد للأسئلة لا يسمح بسؤال عن كل تفصيلة.'
+    warning: (!hasPaid && requestedCount>20 ? (language==='English' ? 'Free plan: 20 questions maximum. Subscribe to generate all '+requestedCount+' questions.' : 'الاستخدام المجاني يسمح بحد أقصى 20 سؤالاً. اشترك لإنشاء العدد الكامل الذي اخترته.') : (language==='English' ? 'All '+chunks.length+' lecture sections were sent for review. '+candidates.length+' questions were selected from across the lecture.' : 'تمت مراجعة أجزاء المحاضرة، واختيار '+candidates.length+' سؤالاً موزعاً على محتواها.'))
   };
 }
 
@@ -1607,11 +1636,11 @@ async function runAI(action){
     document.getElementById('result').textContent=typeof data.result==='string'?data.result:JSON.stringify(data.result,null,2);
     setAIStatus((warning?warning+'\n':'')+(en?'Completed successfully.':'اكتملت العملية بنجاح.'),'ok');
   }catch(err){
-    setAIStatus((en?'Could not complete the operation: ':'تعذر إكمال العملية: ')+err.message,'error');
+    if(String(err.message||'').includes('انتهى الحد المجاني')) showStudySubscriptionPrompt(err.message); else setAIStatus((en?'Could not complete the operation: ':'تعذر إكمال العملية: ')+err.message,'error');
   }finally{toggleButtons(false);}
 }
 function extractJSON(s){let t=String(s).trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'');try{return JSON.parse(t)}catch(e){}const a=t.indexOf('{'),b=t.lastIndexOf('}');if(a>=0&&b>a){try{return JSON.parse(t.slice(a,b+1))}catch(e){}}throw new Error('وصلت الأسئلة كنص عادي وليست JSON. نحتاج ضبط صيغة رد Worker أولاً.')}
-async function generateAIExam(){navigateStudentPage('createExam');toggleButtons(true);document.getElementById('result').textContent='';setAIStatus('جارٍ إنشاء أسئلة من محتوى المحاضرة...');try{const {data,warning}=await callWorker('exam');document.getElementById('result').textContent=typeof data.result==='string'?data.result:JSON.stringify(data.result,null,2);const parsed=typeof data.result==='object'?data.result:extractJSON(data.result);const arr=Array.isArray(parsed)?parsed:parsed.questions;if(!Array.isArray(arr)||!arr.length)throw new Error('لم أجد قائمة أسئلة في رد Gemini.');currentQuestions=arr.map(q=>{const opts=q.options||q.o||q.choices;let ans=q.answer??q.a??q.correctAnswer??q.correct;if(typeof ans==='string'&&/^[A-D]$/i.test(ans.trim()))ans=ans.trim().toUpperCase().charCodeAt(0)-65;return{q:String(q.question||q.q||''),o:Array.isArray(opts)?opts.map(String):[],a:Number(ans),e:String(q.explanation||q.e||'')}}).filter(q=>q.q&&q.o.length>=2&&Number.isInteger(q.a)&&q.a>=0&&q.a<q.o.length);if(!currentQuestions.length)throw new Error('تنسيق الأسئلة غير مكتمل. سنضبط صيغة رد Worker في الخطوة التالية.');renderExam();setAIStatus((warning?warning+'\n':'')+'تم إنشاء '+currentQuestions.length+' سؤالاً من المحاضرة.','ok');document.getElementById('examPanel').classList.remove('hidden');document.getElementById('examPanel').scrollIntoView({behavior:'smooth',block:'start'})}catch(err){setAIStatus('تعذر إنشاء الامتحان: '+err.message,'error')}finally{toggleButtons(false)}}
+async function generateAIExam(){navigateStudentPage('createExam');toggleButtons(true);document.getElementById('result').textContent='';setAIStatus('جارٍ إنشاء أسئلة من محتوى المحاضرة...');try{const {data,warning}=await callWorker('exam');document.getElementById('result').textContent=typeof data.result==='string'?data.result:JSON.stringify(data.result,null,2);const parsed=typeof data.result==='object'?data.result:extractJSON(data.result);const arr=Array.isArray(parsed)?parsed:parsed.questions;if(!Array.isArray(arr)||!arr.length)throw new Error('لم أجد قائمة أسئلة في رد Gemini.');currentQuestions=arr.map(q=>{const opts=q.options||q.o||q.choices;let ans=q.answer??q.a??q.correctAnswer??q.correct;if(typeof ans==='string'&&/^[A-D]$/i.test(ans.trim()))ans=ans.trim().toUpperCase().charCodeAt(0)-65;return{q:String(q.question||q.q||''),o:Array.isArray(opts)?opts.map(String):[],a:Number(ans),e:String(q.explanation||q.e||'')}}).filter(q=>q.q&&q.o.length>=2&&Number.isInteger(q.a)&&q.a>=0&&q.a<q.o.length);if(!currentQuestions.length)throw new Error('تنسيق الأسئلة غير مكتمل. سنضبط صيغة رد Worker في الخطوة التالية.');renderExam();setAIStatus((warning?warning+'\n':'')+'تم إنشاء '+currentQuestions.length+' سؤالاً من المحاضرة.','ok');document.getElementById('examPanel').classList.remove('hidden');document.getElementById('examPanel').scrollIntoView({behavior:'smooth',block:'start'})}catch(err){if(String(err.message||'').includes('انتهى الحد المجاني'))showStudySubscriptionPrompt(err.message);else setAIStatus('تعذر إنشاء الامتحان: '+err.message,'error')}finally{toggleButtons(false)}}
 async function generateComprehensiveExam(){
   navigateStudentPage('comprehensive');
   toggleButtons(true);
@@ -1621,7 +1650,10 @@ async function generateComprehensiveExam(){
     if(!lessons.length) throw new Error('لا توجد محاضرات محفوظة. أضف محاضرات أولاً.');
     const language=getStudyAppLanguage()==='en'?'English':'Arabic';
     const difficulty=document.getElementById('difficulty').value;
-    const totalCount=Math.min(50,Math.max(1,Number(document.getElementById('questionCount').value)||10));
+    const hasPaid = await studyHasPaidAccess();
+    const requestedCount=Math.min(50,Math.max(1,Number(document.getElementById('questionCount').value)||10));
+    const totalCount=hasPaid?requestedCount:Math.min(20,requestedCount);
+    const usageSessionId=newStudyUsageSession();
     const allGroups=[];
     const lectureNames=[];
 
@@ -1673,7 +1705,7 @@ async function generateComprehensiveExam(){
       setAIStatus('جارٍ مراجعة الجزء '+(i+1)+' من '+allGroups.length+'\nالمحاضرة: '+group.lesson);
       const response=await pacedWorkerFetch(WORKER_URL,{
         method:'POST',headers:{'Content-Type':'text/plain','Authorization':'Bearer '+studentToken},
-        body:JSON.stringify({action:'exam',track:selectedTrack,text:group.text,language,difficulty,count:groupCounts[i]})
+        body:JSON.stringify({action:'exam',track:selectedTrack,text:group.text,language,difficulty,count:groupCounts[i],usage_session_id:usageSessionId})
       });
       let data;try{data=await response.json();}catch(e){throw new Error('وصل رد غير مفهوم من الخادم.');}
       if(!response.ok||data.error||data.success===false) throw new Error(data.details||data.error||data.message||('خطأ بالخادم: '+response.status));
@@ -1711,9 +1743,9 @@ async function generateComprehensiveExam(){
     renderExam();
     document.getElementById('examPanel').classList.remove('hidden');
     document.getElementById('result').textContent='تم إنشاء الامتحان الشامل.';
-    setAIStatus('تمت مراجعة '+allGroups.length+' مجموعة محتوى من '+lectureNames.length+' محاضرة، وإنشاء '+currentQuestions.length+' سؤالاً. '+(currentQuestions.length<totalCount?'عدد الأسئلة الصالحة أقل من العدد المطلوب؛ راجع المحاضرات وحاول مجدداً.':'تم توزيع الأسئلة على المحاضرات قدر الإمكان.'),'ok');
+    setAIStatus((!hasPaid && requestedCount>20?'الاستخدام المجاني يسمح بـ20 سؤالاً فقط. اشترك لفتح العدد الكامل الذي اخترته.\n':'')+'تمت مراجعة '+allGroups.length+' مجموعة محتوى من '+lectureNames.length+' محاضرة، وإنشاء '+currentQuestions.length+' سؤالاً. '+(currentQuestions.length<totalCount?'عدد الأسئلة الصالحة أقل من العدد المطلوب؛ راجع المحاضرات وحاول مجدداً.':'تم توزيع الأسئلة على المحاضرات قدر الإمكان.'),'ok');
     document.getElementById('examPanel').scrollIntoView({behavior:'smooth'});
-  }catch(err){setAIStatus('تعذر إنشاء الامتحان الشامل: '+err.message,'error');}
+  }catch(err){if(String(err.message||'').includes('انتهى الحد المجاني'))showStudySubscriptionPrompt(err.message);else setAIStatus('تعذر إنشاء الامتحان الشامل: '+err.message,'error');}
   finally{toggleButtons(false);}
 }
   let currentQuestionIndex = 0;
@@ -4292,6 +4324,7 @@ function renderProfessionalExamCards(){
   box.querySelectorAll('[data-prof-start]').forEach(b=>b.onclick=()=>startProfessionalExam(b.dataset.profStart));
 }
 async function startProfessionalExam(examId){
+  if(!(await studyHasPaidAccess())){showStudySubscriptionPrompt(studyLocalized('الامتحانات المهنية متاحة بالاشتراك فقط. اختر باقة من صفحة الاشتراك أو انتظر منحة من الإدارة.','Professional exams require a subscription. Choose a plan or wait for an administrator grant.'));return;}
   if(!confirm(professionalText('هل تريد بدء الامتحان؟ يبدأ احتساب الوقت فور إنشاء المحاولة.','Start the exam? The timer begins as soon as the attempt is created.')))return;
   try{
     const r=await cloudRequest('student_start_exam',{exam_id:examId});
@@ -4955,7 +4988,9 @@ async function sendMedicalQuestion(){
   const requestToken = studentToken;
   const stillCurrent = () => !!currentStudent && String(currentStudent.id) === requestOwnerId && studentToken === requestToken;
   const lectureTitle = document.getElementById('medicalLectureSelect')?.value || '';
-  const lectureText = lectureTitle ? (appEnglish ? (lessonContentsEn[lectureTitle] || '') : (contents[lectureTitle] || '')) : '';
+  let lectureText = lectureTitle ? (appEnglish ? (lessonContentsEn[lectureTitle] || '') : (contents[lectureTitle] || '')) : '';
+  const hasPaidForLecture = lectureTitle ? await studyHasPaidAccess() : true;
+  if(lectureTitle && !hasPaidForLecture) lectureText = lectureText.slice(0, Math.max(1, Math.ceil(lectureText.length/2)));
   const assistantLectureTitle = lectureTitle ? (appEnglish ? (lessonTitlesEn[lectureTitle] || '') : lectureTitle) : '';
 
   if(appEnglish && lectureTitle && (!lessonContentsEn[lectureTitle] || !lessonTitlesEn[lectureTitle])){
@@ -4990,6 +5025,7 @@ async function sendMedicalQuestion(){
       language: appEnglish ? 'English' : 'Arabic',
       lecture_title: assistantLectureTitle,
       lecture_content: lectureText.slice(0,30000),
+      usage_session_id: newStudyUsageSession(),
       image: imageData,
       conversation: medicalChatHistory.slice(0,-1).slice(-12).map(item => ({role:item.role,content:item.text}))
     });
@@ -5007,7 +5043,7 @@ async function sendMedicalQuestion(){
     saveMedicalHistory();
     renderMedicalHistory();
     if(input) input.value = '';
-    setStatus(studyLocalized('تم استلام الإجابة.','Answer received.'),'status ok');
+    setStatus(lectureTitle && !hasPaidForLecture ? studyLocalized('تمت الإجابة بالاعتماد على النصف الأول من المحاضرة ضمن الاستخدام المجاني. اشترك لفتح تحليل المحاضرة كاملة.','Answered using the first half of the lecture under free access. Subscribe for full-lecture analysis.') : studyLocalized('تم استلام الإجابة.','Answer received.'),'status ok');
     setMedicalImage(null);
     const cameraInput = document.getElementById('medicalCameraInput');
     const galleryInput = document.getElementById('medicalGalleryInput');
@@ -5015,6 +5051,7 @@ async function sendMedicalQuestion(){
     if(galleryInput) galleryInput.value = '';
   }catch(error){
     if(stillCurrent()){
+      if(String(error.message||'').includes('انتهى الحد المجاني')) showStudySubscriptionPrompt(error.message);
       if(userMessageAdded){
         const last = medicalChatHistory[medicalChatHistory.length-1];
         if(last?.role === 'user') medicalChatHistory.pop();
