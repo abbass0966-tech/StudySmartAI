@@ -2364,6 +2364,7 @@ let studentAppShell = null;
 let studentPages = {};
 let studentPageButtons = {};
 let appLayoutReady = false;
+let appLayoutRole = null;
 
 const clinicalCaseBank = [
   {
@@ -3107,9 +3108,30 @@ function applyStudyAppLanguage(language,save=true){
 }
 
 function buildStudentLayout() {
+  const requestedRole = currentStudent?.role === 'admin' ? 'admin' : 'student';
+  const main = document.querySelector('main');
+
+  // Rebuild the shell whenever the authenticated role changes. The previous
+  // shell contains role-specific pages and navigation, so merely reusing it
+  // would leak admin controls to students or hide them from a new admin.
+  if (appLayoutReady && appLayoutRole !== requestedRole) {
+    const previousLogoutSection = mainSections.find(section => section.matches('#logoutBtn') || section.querySelector('#logoutBtn'));
+    const existingLogoutButton = document.getElementById('logoutBtn');
+    if (previousLogoutSection && existingLogoutButton && !previousLogoutSection.contains(existingLogoutButton)) {
+      previousLogoutSection.append(existingLogoutButton);
+    }
+    if (studentAppShell) studentAppShell.remove();
+    mainSections.forEach(section => main.append(section));
+    studentAppShell = null;
+    studentPages = {};
+    studentPageButtons = {};
+    appLayoutReady = false;
+    appLayoutRole = null;
+    const oldBackStyle = document.getElementById('studyStudentLayoutBackStyle');
+    if (oldBackStyle) oldBackStyle.remove();
+  }
   if (appLayoutReady) return;
 
-  const main = document.querySelector('main');
   const findSection = selector => mainSections.find(section => section.matches(selector) || section.querySelector(selector));
   const logoutSection = findSection('#logoutBtn');
   const logoutButton = document.getElementById('logoutBtn');
@@ -3131,6 +3153,7 @@ const topbar = document.createElement('div');
 topbar.className = 'app-topbar';
 
 const backStyle = document.createElement('style');
+backStyle.id = 'studyStudentLayoutBackStyle';
 backStyle.textContent = `
   .app-back-button{border:0;border-radius:12px;background:#e8f1ff;color:#1558a6;padding:10px 14px;font-size:15px;font-weight:700;cursor:pointer;white-space:nowrap;min-height:42px}
   .app-topbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
@@ -4003,6 +4026,7 @@ studentPages.subscription._loadSubscriptionPage=loadStudySubscriptionPage;
   setupMedicalAssistant();
   setupClinicalCases();
 
+  appLayoutRole = requestedRole;
   appLayoutReady = true;
 }
 
