@@ -4027,6 +4027,40 @@ studentPages.subscription._loadSubscriptionPage=loadStudySubscriptionPage;
   // أضف واجهة التطبيق إلى الصفحة أولاً حتى تصبح عناصر المساعد الطبي متاحة في DOM.
   main.append(studentAppShell);
 
+  // تأكد بعد إدراج الواجهة في الصفحة من ظهور قوائم إعدادات الامتحان.
+  // بعض المتصفحات/جلسات التطبيق قد لا تعرض عناصر select المنقولة أثناء
+  // إنشاء الصفحة وهي detached؛ لذلك نثبت وجودها وظهورها بعد اتصالها بالـ DOM.
+  if (settingsCard) {
+    settingsCard.hidden = false;
+    settingsCard.style.display = 'block';
+    ['language', 'difficulty', 'questionCount'].forEach(id => {
+      let control = settingsCard.querySelector('#' + id);
+      let label = settingsCard.querySelector('label[for="' + id + '"]');
+      if (!control && studyPanel) control = studyPanel.querySelector('#' + id);
+      if (!label && studyPanel) label = studyPanel.querySelector('label[for="' + id + '"]');
+      if (control) {
+        let fieldGroup = control.closest('.settings-field');
+        if (!fieldGroup || !settingsCard.contains(fieldGroup)) {
+          fieldGroup = document.createElement('div');
+          fieldGroup.className = 'settings-field';
+          settingsCard.append(fieldGroup);
+        }
+        if (label && !fieldGroup.contains(label)) fieldGroup.append(label);
+        if (!fieldGroup.contains(control)) fieldGroup.append(control);
+        fieldGroup.hidden = false;
+        fieldGroup.style.display = 'block';
+        control.hidden = false;
+        control.disabled = false;
+        control.style.display = 'block';
+        control.style.visibility = 'visible';
+        if (label) {
+          label.hidden = false;
+          label.style.display = 'block';
+        }
+      }
+    });
+  }
+
   // اربط أحداث أزرار المساعد بعد ظهور عناصرها في الصفحة.
   setupMedicalAssistant();
   setupClinicalCases();
