@@ -3125,6 +3125,35 @@ function buildStudentLayout() {
     } else if (previousLogoutSection && existingLogoutButton && !previousLogoutSection.contains(existingLogoutButton)) {
       previousLogoutSection.append(existingLogoutButton);
     }
+    // Restore the original exam controls before discarding the old role shell.
+    // The controls are moved from #studyPanel into #examSettingsCard when the
+    // shell is built. Removing that shell on an admin/student switch would
+    // otherwise delete the only copies of those controls until a page reload.
+    const oldStudyPanel = document.getElementById('studyPanel');
+    const oldSettingsCard = document.getElementById('examSettingsCard');
+    if (oldStudyPanel && oldSettingsCard) {
+      const restored = document.createDocumentFragment();
+      const movedHeading = Array.from(oldSettingsCard.children).find(node =>
+        node.tagName === 'H2' && /إعدادات إنشاء الامتحان|Exam creation settings/i.test(node.textContent)
+      );
+      if (movedHeading) restored.append(movedHeading);
+      ['language', 'difficulty', 'questionCount'].forEach(id => {
+        const control = oldSettingsCard.querySelector('#' + id);
+        const group = control?.closest('.settings-field');
+        if (group) {
+          const label = group.querySelector('label[for="' + id + '"]');
+          if (label) restored.append(label);
+          restored.append(control);
+          group.remove();
+        }
+      });
+      const restoredDivider = document.createElement('hr');
+      restored.append(restoredDivider);
+      const actionRow = oldStudyPanel.querySelector('#summaryBtn, #explainBtn, #examBtn, #comprehensiveExamBtn')?.closest('.row');
+      if (actionRow) oldStudyPanel.insertBefore(restored, actionRow);
+      else oldStudyPanel.append(restored);
+      oldSettingsCard.remove();
+    }
     if (studentAppShell) studentAppShell.remove();
     mainSections.forEach(section => main.append(section));
     studentAppShell = null;
