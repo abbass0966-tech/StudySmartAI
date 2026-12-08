@@ -4665,7 +4665,13 @@ function showRegisterPanel() {
 }
 
 function showStudentApp() {
+  // Reconcile role-specific UI against the freshly authenticated account every time.
+  const authenticatedRole = currentStudent?.role === 'admin' ? 'admin' : 'student';
   buildStudentLayout();
+  const roleBadge = studentAppShell?.querySelector('.student-badge');
+  if (roleBadge) roleBadge.textContent = '⭐ ' + (authenticatedRole === 'admin'
+    ? (getStudyAppLanguage()==='en'?'Administrator':'مدير النظام')
+    : (getStudyAppLanguage()==='en'?'Student Account':'حساب الطالب'));
   hidePublicPanels();
   mainSections.forEach(section => { section.hidden = true; });
   studentAppShell.hidden = false;
@@ -4681,6 +4687,11 @@ function showStudentApp() {
   ].filter(Boolean).forEach(section => { section.hidden = false; });
   document.getElementById('logoutBtn').hidden = false;
   updateStudentProfile();
+  if (authenticatedRole !== 'admin') {
+    const staleAdminPage = studentPages.adminDashboard;
+    if (staleAdminPage) staleAdminPage.hidden = true;
+    studentAppShell?.querySelectorAll('.study-admin-dashboard,#profAdminPanel').forEach(node => node.remove());
+  }
   navigateStudentPage('home');
 }
 
@@ -4843,8 +4854,15 @@ async function loginStudent() {
     if (transitionId !== studyAuthTransitionId) return;
     if (!result || !result.token || !result.user || !result.user.id) throw new Error('استجابة تسجيل الدخول غير مكتملة.');
     studentToken = result.token;
-    currentStudent = result.user;
     localStorage.setItem('studyAuthToken', studentToken);
+    // Treat the authenticated /me response as the authoritative role source.
+    // The login payload can be stale in an already-open app after an account switch.
+    const verifiedAccount = await cloudRequest('me');
+    if (transitionId !== studyAuthTransitionId) return;
+    if (!verifiedAccount?.user?.id || String(verifiedAccount.user.id) !== String(result.user.id)) {
+      throw new Error('تعذر تأكيد هوية الحساب بعد تسجيل الدخول. حاول مرة أخرى.');
+    }
+    currentStudent = verifiedAccount.user;
     syncStudentTrackFromAccount();
     renderClinicalHistory();
     loadMedicalHistory();
