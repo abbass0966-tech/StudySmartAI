@@ -3117,7 +3117,12 @@ function buildStudentLayout() {
   if (appLayoutReady && appLayoutRole !== requestedRole) {
     const previousLogoutSection = mainSections.find(section => section.matches('#logoutBtn') || section.querySelector('#logoutBtn'));
     const existingLogoutButton = document.getElementById('logoutBtn');
-    if (previousLogoutSection && existingLogoutButton && !previousLogoutSection.contains(existingLogoutButton)) {
+    // The logout button is moved into the generated app shell. Move it back
+    // into the document BEFORE removing that shell, otherwise a role switch
+    // destroys the button and the next login crashes when code accesses it.
+    if (existingLogoutButton && studentAppShell?.contains(existingLogoutButton)) {
+      (previousLogoutSection || main).append(existingLogoutButton);
+    } else if (previousLogoutSection && existingLogoutButton && !previousLogoutSection.contains(existingLogoutButton)) {
       previousLogoutSection.append(existingLogoutButton);
     }
     if (studentAppShell) studentAppShell.remove();
@@ -4644,24 +4649,32 @@ function hidePublicPanels() {
 function showWelcomePanel() {
   mainSections.forEach(section => { section.hidden = true; });
   if (studentAppShell) studentAppShell.hidden = true;
-  document.getElementById('welcomePanel').hidden = false;
-  document.getElementById('logoutBtn').hidden = true;
+  const welcomePanel = document.getElementById('welcomePanel');
+  if (welcomePanel) welcomePanel.hidden = false;
+  const logoutButton = document.getElementById('logoutBtn');
+  if (logoutButton) logoutButton.hidden = true;
 }
 
 function showLoginPanel() {
   mainSections.forEach(section => { section.hidden = true; });
   if (studentAppShell) studentAppShell.hidden = true;
-  document.getElementById('authPanel').hidden = false;
-  document.getElementById('logoutBtn').hidden = true;
-  document.getElementById('authStatus').textContent = '';
+  const authPanel = document.getElementById('authPanel');
+  if (authPanel) authPanel.hidden = false;
+  const logoutButton = document.getElementById('logoutBtn');
+  if (logoutButton) logoutButton.hidden = true;
+  const authStatus = document.getElementById('authStatus');
+  if (authStatus) authStatus.textContent = '';
 }
 
 function showRegisterPanel() {
   mainSections.forEach(section => { section.hidden = true; });
   if (studentAppShell) studentAppShell.hidden = true;
-  document.getElementById('registerPanel').hidden = false;
-  document.getElementById('logoutBtn').hidden = true;
-  document.getElementById('registerStatus').textContent = '';
+  const registerPanel = document.getElementById('registerPanel');
+  if (registerPanel) registerPanel.hidden = false;
+  const logoutButton = document.getElementById('logoutBtn');
+  if (logoutButton) logoutButton.hidden = true;
+  const registerStatus = document.getElementById('registerStatus');
+  if (registerStatus) registerStatus.textContent = '';
 }
 
 function showStudentApp() {
@@ -4685,7 +4698,8 @@ function showStudentApp() {
     document.getElementById('statisticsPanel'),
     document.getElementById('historyPanel')
   ].filter(Boolean).forEach(section => { section.hidden = false; });
-  document.getElementById('logoutBtn').hidden = false;
+  const logoutButton = document.getElementById('logoutBtn');
+  if (logoutButton) logoutButton.hidden = false;
   updateStudentProfile();
   if (authenticatedRole !== 'admin') {
     const staleAdminPage = studentPages.adminDashboard;
@@ -5491,6 +5505,10 @@ function logoutStudent() {
   try { setMedicalImage(null); } catch (e) {}
   const logoutButton = document.getElementById('logoutBtn');
   if (logoutButton) logoutButton.hidden = true;
+  const authEmailInput = document.getElementById('authEmail');
+  const authPasswordInput = document.getElementById('authPassword');
+  if (authEmailInput) authEmailInput.value = '';
+  if (authPasswordInput) authPasswordInput.value = '';
   showLoginPanel();
   showMessage('تم تسجيل الخروج بنجاح.');
 }
