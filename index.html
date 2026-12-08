@@ -2308,6 +2308,9 @@ const API_URL = 'https://studysmartai-api.abbass0966.workers.dev';
 
 let studentToken = localStorage.getItem('studyAuthToken') || '';
 let currentStudent = null;
+// Explicit state for the medical/pharmacy chat (avoid implicit globals).
+let medicalChatHistory = [];
+let medicalSelectedImage = null;
 
 const authPanel = document.getElementById('authPanel');
 const mainSections = [...document.querySelector('main').children];
@@ -4910,7 +4913,8 @@ function setupMedicalAssistant(){
   if(camera) camera.addEventListener('change', () => setMedicalImage(camera.files?.[0]));
   if(gallery) gallery.addEventListener('change', () => setMedicalImage(gallery.files?.[0]));
   const send = document.getElementById('medicalSendBtn');
-  if(send) send.addEventListener('click', sendMedicalQuestion);
+  // Assign the handler directly so it remains reliable if the page is rebuilt.
+  if(send) send.onclick = () => window.sendMedicalQuestion();
   const question = document.getElementById('medicalQuestion');
   if(question) question.addEventListener('keydown', event => {
     if(event.key === 'Enter' && !event.shiftKey){ event.preventDefault(); sendMedicalQuestion(); }
@@ -4929,26 +4933,44 @@ async function sendMedicalQuestion(){
   const send = document.getElementById('medicalSendBtn');
   const status = document.getElementById('medicalStatus');
   const prompt = (input?.value || '').trim();
-  if(!prompt && !medicalSelectedImage){ alert(studyLocalized('اكتب سؤالك أو أرفق صورة أولاً.','Type your question or attach an image first.')); return; }
-  if(!studentToken || !currentStudent){ alert(studyLocalized('يرجى تسجيل الدخول أولاً.','Please log in first.')); return; }
-  // ثبّت هوية الحساب والجلسة طوال الطلب حتى لا يُحفظ رد متأخر
-  // في سجل الزائر أو في سجل حساب آخر بعد تسجيل الخروج/تبديل الحساب.
+  const appEnglish = getStudyAppLanguage()==='en';
+  const setStatus = (message, kind='status') => {
+    if(!status) return;
+    status.hidden = false;
+    status.className = kind;
+    status.textContent = message;
+  };
+
+  if(!prompt && !medicalSelectedImage){
+    alert(studyLocalized('اكتب سؤالك أو أرفق صورة أولاً.','Type your question or attach an image first.'));
+    input?.focus();
+    return;
+  }
+  if(!studentToken || !currentStudent){
+    setStatus(studyLocalized('انتهت جلسة الدخول. سجّل الدخول مرة أخرى.','Your session has expired. Please log in again.'),'status error');
+    return;
+  }
+
   const requestOwnerId = String(currentStudent.id);
   const requestToken = studentToken;
-  const requestStillBelongsToCurrentAccount = () =>
-    !!currentStudent && String(currentStudent.id) === requestOwnerId && studentToken === requestToken;
+  const stillCurrent = () => !!currentStudent && String(currentStudent.id) === requestOwnerId && studentToken === requestToken;
   const lectureTitle = document.getElementById('medicalLectureSelect')?.value || '';
-  const appEnglish = getStudyAppLanguage()==='en';
-  if(appEnglish && lectureTitle && (!lessonContentsEn[lectureTitle] || !lessonTitlesEn[lectureTitle])){ alert('This lecture does not have a complete English translation yet. Open the lecture and create its English translation first.'); return; }
   const lectureText = lectureTitle ? (appEnglish ? (lessonContentsEn[lectureTitle] || '') : (contents[lectureTitle] || '')) : '';
-  const assistantLectureTitle = lectureTitle ? (appEnglish ? lessonTitlesEn[lectureTitle] : lectureTitle) : '';
-  if(lectureTitle && !lectureText){ alert(studyLocalized('محتوى المحاضرة المختارة غير متاح حالياً.','The selected lecture content is currently unavailable.')); return; }
-  const userText = prompt || 'يرجى تحليل الصورة المرفقة وشرح ما يظهر فيها.';
-  medicalChatHistory.push({role:'user',text:userText + (lectureTitle ? '\nالمحاضرة: ' + lectureTitle : '') + (medicalSelectedImage ? '\n[صورة مرفقة]' : ''),at:Date.now()});
-  saveMedicalHistory(); renderMedicalHistory();
-  if(input) input.value = '';
+  const assistantLectureTitle = lectureTitle ? (appEnglish ? (lessonTitlesEn[lectureTitle] || '') : lectureTitle) : '';
+
+  if(appEnglish && lectureTitle && (!lessonContentsEn[lectureTitle] || !lessonTitlesEn[lectureTitle])){
+    alert('This lecture does not have a complete English translation yet. Open the lecture and create its English translation first.');
+    return;
+  }
+  if(lectureTitle && !lectureText){
+    alert(studyLocalized('محتوى المحاضرة المختارة غير متاح حالياً.','The selected lecture content is currently unavailable.'));
+    return;
+  }
+
   if(send) send.disabled = true;
-  if(status){ status.hidden = false; status.className = 'status'; status.textContent = studyLocalized('جاري إرسال السؤال للمساعد...','Sending your question to the assistant...'); }
+  setStatus(studyLocalized('جاري إرسال السؤال للمساعد...','Sending your question to the assistant...'));
+  const userText = prompt || 'يرجى تحليل الصورة المرفقة وشرح ما يظهر فيها.';
+  let userMessageAdded = false;
   try{
     const imageData = medicalSelectedImage ? await readMedicalImage(medicalSelectedImage) : null;
     const medicalContext = [
@@ -4957,50 +4979,55 @@ async function sendMedicalQuestion(){
       lectureText ? 'محتوى المحاضرة:\n' + lectureText.slice(0,30000) : ''
     ].filter(Boolean).join('\n\n');
 
+    medicalChatHistory.push({role:'user',text:userText + (lectureTitle ? '\nالمحاضرة: ' + lectureTitle : '') + (medicalSelectedImage ? '\n[صورة مرفقة]' : ''),at:Date.now()});
+    userMessageAdded = true;
+    saveMedicalHistory();
+    renderMedicalHistory();
+
     const result = await cloudRequest('medical_assistant', {
       text: medicalContext || 'يرجى تحليل الصورة المرفقة وشرح ما يظهر فيها.',
       track: selectedTrack,
-      language: getStudyAppLanguage()==='en' ? 'English' : 'Arabic',
+      language: appEnglish ? 'English' : 'Arabic',
       lecture_title: assistantLectureTitle,
       lecture_content: lectureText.slice(0,30000),
       image: imageData,
       conversation: medicalChatHistory.slice(0,-1).slice(-12).map(item => ({role:item.role,content:item.text}))
     });
-    // قد يكون المستخدم سجّل الخروج أو بدّل الحساب أثناء انتظار الخادم.
-    // تجاهل الرد عندها ولا تضعه في سجل أي حساب آخر.
-    if(!requestStillBelongsToCurrentAccount()) return;
-    const answer = result.answer || result.response || result.text || result.message || result.result;
+    if(!stillCurrent()) return;
+    const answer = result?.answer || result?.response || result?.text || result?.message || result?.result;
     if(!answer) throw new Error(studyLocalized('وصل رد غير مكتمل من الخادم.','The server returned an incomplete response.'));
+
     const assistantMessage = {role:'assistant',text:String(answer),at:Date.now()};
-    if(Array.isArray(result.sources) && result.sources.length){
+    if(Array.isArray(result.sources)){
       assistantMessage.sources = result.sources
         .filter(source => source && typeof source.url === 'string' && /^https?:\/\//i.test(source.url))
-        .map(source => ({
-          title: String(source.title || source.name || 'مرجع طبي').slice(0,300),
-          url: source.url
-        }));
+        .map(source => ({title:String(source.title || source.name || 'مرجع طبي').slice(0,300),url:source.url}));
     }
     medicalChatHistory.push(assistantMessage);
-    saveMedicalHistory(); renderMedicalHistory();
-    if(status){ status.className = 'status ok'; status.textContent = studyLocalized('تم استلام الإجابة.','Answer received.'); }
+    saveMedicalHistory();
+    renderMedicalHistory();
+    if(input) input.value = '';
+    setStatus(studyLocalized('تم استلام الإجابة.','Answer received.'),'status ok');
     setMedicalImage(null);
     const cameraInput = document.getElementById('medicalCameraInput');
     const galleryInput = document.getElementById('medicalGalleryInput');
-    if(cameraInput) cameraInput.value = ''; if(galleryInput) galleryInput.value = '';
+    if(cameraInput) cameraInput.value = '';
+    if(galleryInput) galleryInput.value = '';
   }catch(error){
-    // لا تلمس سجل الواجهة إذا تغيّرت هوية الحساب أثناء الطلب.
-    if(requestStillBelongsToCurrentAccount()){
-      // إزالة رسالة المستخدم غير المجاب عنها من السجل لتجنب تكرارها في المحادثة القادمة.
-      const last = medicalChatHistory[medicalChatHistory.length-1];
-      if(last && last.role === 'user') medicalChatHistory.pop();
-      saveMedicalHistory(); renderMedicalHistory();
-      if(status){ status.className = 'status error'; status.textContent = studyLocalized('تعذر الحصول على الإجابة حالياً: ','Could not get an answer right now: ') + error.message; }
-      if(input) input.value = prompt;
+    if(stillCurrent()){
+      if(userMessageAdded){
+        const last = medicalChatHistory[medicalChatHistory.length-1];
+        if(last?.role === 'user') medicalChatHistory.pop();
+        saveMedicalHistory();
+        renderMedicalHistory();
+      }
+      setStatus(studyLocalized('تعذر الحصول على الإجابة: ','Could not get an answer: ') + (error?.message || 'Unknown error'),'status error');
     }
   }finally{
-    if(send && requestStillBelongsToCurrentAccount()) send.disabled = false;
+    if(send) send.disabled = false;
   }
 }
+window.sendMedicalQuestion = sendMedicalQuestion;
 
 function showResetPasswordPanel() {
   // Password recovery is now handled by the in-app OTP flow; no reset token is read from the URL.
