@@ -1484,7 +1484,7 @@ const difficulty = document.getElementById('difficulty').value;
 const requestedCount = Math.min(50, Math.max(1, Number(document.getElementById('questionCount').value) || 10));
 const totalCount = hasPaid ? requestedCount : Math.min(20, requestedCount);
 
-async function sendChunk(requestAction, text, count, outputType) {
+async function sendChunk(requestAction, text, count, outputType, partInfo) {
   const response = await pacedWorkerFetch(WORKER_URL, {
     method: 'POST',
     headers: {'Content-Type':'text/plain','Authorization':'Bearer '+studentToken},
@@ -1496,7 +1496,10 @@ async function sendChunk(requestAction, text, count, outputType) {
       count,
       difficulty,
       output_type: outputType,
-      usage_session_id: usageSessionId
+      usage_session_id: usageSessionId,
+      lesson_title: selectedLesson || selected.title || '',
+      part_index: partInfo?.index || null,
+      part_total: partInfo?.total || null
     })
   });
   let data;
@@ -1554,30 +1557,35 @@ function pickEvenly(items, count) {
 }
 
 if (action === 'summary' || action === 'explain') {
+  // Process every source part independently. Results are joined locally in source order;
+  // never send generated notes back to Gemini for a slow/fragile synthesis pass.
   const notes = await mapLimited(chunks, 1, async (chunk, i) => {
     setAIStatus(language==='English'
-      ? 'Analyzing part '+(i+1)+' of '+chunks.length+'...'
-      : 'جارٍ تحليل الجزء '+(i+1)+' من '+chunks.length+'...');
-    return String(await sendChunk(action, chunk, 10));
+      ? (action==='summary'?'Summarizing':'Explaining')+' part '+(i+1)+' of '+chunks.length+'...'
+      : (action==='summary'?'جارٍ تلخيص':'جارٍ شرح')+' الجزء '+(i+1)+' من '+chunks.length+'...');
+    return String(await sendChunk(action, chunk, 10, undefined, {index:i+1,total:chunks.length}));
   });
 
-  // Hierarchical synthesis prevents a single oversized final request.
-  let level = notes.map((note,i)=>'PART '+(i+1)+':\n'+note);
-  let round = 1;
-  while (level.length > 1) {
-    const groups=[];
-    for(let i=0;i<level.length;i+=2) groups.push(level.slice(i,i+2));
-    level = await mapLimited(groups, 1, async (group, i) => {
-      setAIStatus(language==='English'
-        ? 'Connecting analyzed sections — merge round '+round+' ('+(i+1)+'/'+groups.length+')...'
-        : 'جارٍ ربط الأجزاء وتحويلها إلى '+(action==='summary'?'ملخص':'شرح')+' مترابط — مرحلة الدمج '+round+' ('+(i+1)+'/'+groups.length+')...');
-      return String(await sendChunk('synthesize_notes', group.join('\n\n━━━━━━━━━━━━━━\n\n'), 10, action));
-    });
-    round++;
+  if (notes.length !== chunks.length || notes.some(note => !note.trim())) {
+    throw new Error(language==='English'
+      ? 'One or more lecture sections were not completed. No partial result was accepted; please retry.'
+      : 'لم يكتمل إنشاء أحد أجزاء المحاضرة. لم يتم اعتماد نتيجة ناقصة؛ أعد المحاولة.');
   }
+
+  const heading = action === 'summary'
+    ? (language==='English'?'Study summary':'الملخص الدراسي')
+    : (language==='English'?'Detailed lecture explanation':'شرح المحاضرة بالتفصيل');
+  const combined = notes.map((note,i)=>
+    '## '+(language==='English'?'Section ':'القسم ')+(i+1)+'\n\n'+note.trim()
+  ).join('\n\n━━━━━━━━━━━━━━━━━━━━\n\n');
+
   return {
-    data:{success:true,action,result:level[0]},
-    warning: (summaryPartial ? (language==='English' ? 'This is a partial summary of the first half of a large lecture. Subscribe to unlock the complete summary.' : 'ده تلخيص جزئي للنصف الأول من محاضرة كبيرة. اشترك عشان تحصل على تلخيص المحاضرة كاملة.') : (language==='English' ? 'The full lecture was summarized.' : 'تم تلخيص المحاضرة كاملة.'))
+    data:{success:true,action,result:' # '+heading+'\n\n'+combined},
+    warning: action==='summary'
+      ? (summaryPartial
+          ? (language==='English'?'This is a partial summary of the first half of a large lecture. Subscribe to unlock the complete summary.':'ده تلخيص جزئي للنصف الأول من محاضرة كبيرة. اشترك عشان تحصل على تلخيص المحاضرة كاملة.')
+          : (language==='English'?'All lecture sections were summarized and assembled in order without a second AI merge.':'اكتمل تلخيص جميع أجزاء المحاضرة وجُمعت بالترتيب دون مرحلة دمج إضافية بالذكاء الاصطناعي.'))
+      : (language==='English'?'All lecture sections were explained and assembled in order without a second AI merge.':'اكتمل شرح جميع أجزاء المحاضرة وجُمعت بالترتيب دون مرحلة دمج إضافية بالذكاء الاصطناعي.')
   };
 }
 
