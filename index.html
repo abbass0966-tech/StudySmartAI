@@ -1090,92 +1090,82 @@ function renderLessons(){
 }
 function showMessage(m){document.getElementById('uploadStatus').textContent=m}function setAIStatus(m,type){const el=document.getElementById('aiStatus');el.textContent=m;el.classList.remove('hidden','error','ok');if(type)el.classList.add(type)}
 async function readPDF(file){
-if(!window.pdfjsLib){
-throw new Error('مكتبة PDF لم تُحمّل. تأكد من الإنترنت وأعد فتح التطبيق.');
-}
-
-const data = new Uint8Array(await file.arrayBuffer());
-const pdf = await pdfjsLib.getDocument({data}).promise;
-
-let pages = [];
-
-for(let n = 1; n <= pdf.numPages; n++){
-const page = await pdf.getPage(n);
-const content = await page.getTextContent();
-
-let pageText = content.items
-  .map(x => x.str)
-  .join(' ')
-  .trim();
-
-if(!pageText){
-  if(typeof Tesseract === 'undefined'){
-    throw new Error('ملف PDF مصوّر ويحتاج إلى مكتبة OCR.');
+  if(!window.pdfjsLib)throw new Error('مكتبة PDF لم تُحمّل. تأكد من الإنترنت وأعد فتح التطبيق.');
+  const data=new Uint8Array(await file.arrayBuffer());
+  const pdf=await pdfjsLib.getDocument({data}).promise;
+  if(pdf.numPages>500)throw new Error('الملف يتجاوز الحد المسموح وهو 500 صفحة.');
+  const pages=[];let ocrCount=0;let totalChars=0;
+  for(let n=1;n<=pdf.numPages;n++){
+    const page=await pdf.getPage(n);const content=await page.getTextContent();
+    let pageText=content.items.map(x=>x.str||'').join(' ').replace(/\s+/g,' ').trim();
+    // Treat very sparse text pages as likely scanned/image-based pages too.
+    if(pageText.length<35){
+      if(typeof Tesseract==='undefined')throw new Error('الصفحة '+n+' تبدو مصوّرة وتحتاج OCR، لكن مكتبة OCR غير متاحة.');
+      const viewport=page.getViewport({scale:2});const canvas=document.createElement('canvas');
+      canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
+      const ctx=canvas.getContext('2d',{willReadFrequently:true});
+      await page.render({canvasContext:ctx,viewport}).promise;
+      const result=await Tesseract.recognize(canvas,'ara+eng');
+      const ocrText=(result.data.text||'').trim();
+      if(ocrText.length>pageText.length)pageText=ocrText;
+      if(ocrText)ocrCount++;
+      canvas.width=canvas.height=1;
+    }
+    pages.push('صفحة '+n+'\n'+pageText);totalChars+=pageText.length;
+    showMessage('قراءة PDF: '+n+' من '+pdf.numPages+' صفحة'+(ocrCount?' — OCR '+ocrCount:''));
   }
-
-  const viewport = page.getViewport({scale: 2});
-  const canvas = document.createElement('canvas');
-  const context = canvas.getContext('2d');
-
-  canvas.width = viewport.width;
-  canvas.height = viewport.height;
-
-  await page.render({
-    canvasContext: context,
-    viewport: viewport
-  }).promise;
-
-  const result = await Tesseract.recognize(
-    canvas,
-    'ara+eng'
-  );
-
-  pageText = result.data.text.trim();
+  if(totalChars<80)throw new Error('لم يُستخرج نص كافٍ من PDF. قد يكون الملف محمياً أو صوراً منخفضة الجودة.');
+  return pages.join('\n\n━━━━━━━━━━━━━━\n\n').trim();
 }
-
-pages.push(pageText);
-
-}
-
-return pages.join('\n').trim();
-  }
+function xmlTextByTag(node,tag){return [...node.getElementsByTagName(tag)].map(x=>x.textContent||'').join('');}
 async function readPPTX(file){
-  if(typeof JSZip === 'undefined'){
-    throw new Error('مكتبة PowerPoint لم تُحمّل. تأكد من الإنترنت.');
-  }
-
-  const zip = await JSZip.loadAsync(file);
-  const slideFiles = Object.keys(zip.files)
-    .filter(name => /^ppt\/slides\/slide\d+\.xml$/.test(name))
-    .sort((a,b)=>{
-      const na = Number(a.match(/slide(\d+)/)[1]);
-      const nb = Number(b.match(/slide(\d+)/)[1]);
-      return na - nb;
-    });
-
-  if(!slideFiles.length){
-    throw new Error('لم يتم العثور على شرائح في الملف.');
-  }
-
-  const slides = [];
-
+  if(typeof JSZip==='undefined')throw new Error('مكتبة PowerPoint لم تُحمّل. تأكد من الإنترنت.');
+  const zip=await JSZip.loadAsync(file);const parser=new DOMParser();
+  const readXml=async name=>{const f=zip.file(name);if(!f)return null;return parser.parseFromString(await f.async('text'),'application/xml');};
+  const pres=await readXml('ppt/presentation.xml');
+  const rels=await readXml('ppt/_rels/presentation.xml.rels');
+  if(!pres||!rels)throw new Error('ملف PPTX غير مكتمل أو تالف.');
+  const relMap={};[...rels.getElementsByTagName('Relationship')].forEach(r=>{relMap[r.getAttribute('Id')]=r.getAttribute('Target');});
+  const slideIds=[...pres.getElementsByTagName('p:sldId')];
+  const ordered=[];
+  for(const id of slideIds){const rid=id.getAttribute('r:id')||id.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships','id');const target=relMap[rid];if(target){const path=target.startsWith('/')?target.slice(1):('ppt/'+target).replace(/\/\.\//g,'/');ordered.push(path.replace(/\/[^/]+\/\.\.\//g,'/'));}}
+  const slideFiles=ordered.length?ordered:Object.keys(zip.files).filter(n=>/^ppt\/slides\/slide\d+\.xml$/.test(n)).sort((a,b)=>Number(a.match(/slide(\d+)/)[1])-Number(b.match(/slide(\d+)/)[1]));
+  if(!slideFiles.length)throw new Error('لم يتم العثور على شرائح في الملف.');
+  if(slideFiles.length>500)throw new Error('العرض يتجاوز الحد المسموح وهو 500 شريحة.');
+  const slides=[];let totalChars=0;
   for(let i=0;i<slideFiles.length;i++){
-    const xml = await zip.files[slideFiles[i]].async('text');
-    const doc = new DOMParser().parseFromString(xml,'text/xml');
-
-    const paragraphs = [...doc.getElementsByTagName('a:p')];
-
-    const text = paragraphs.map(p =>
-      [...p.getElementsByTagName('a:t')]
-        .map(t=>t.textContent)
-        .join('')
-    ).filter(Boolean).join('\n');
-
-    slides.push(
-      'الشريحة ' + (i+1) + '\n' + text
-    );
+    const doc=await readXml(slideFiles[i]);if(!doc)continue;
+    const blocks=[];
+    // Preserve paragraph boundaries and text order, including table cells and shape text.
+    [...doc.getElementsByTagName('a:p')].forEach(par=>{const t=[...par.getElementsByTagName('a:t')].map(x=>x.textContent||'').join('').trim();if(t)blocks.push(t);});
+    // Include useful image descriptions/alternative text when supplied by PowerPoint.
+    const descriptions=[...doc.getElementsByTagName('*')].map(x=>x.getAttribute?.('descr')).filter(Boolean);
+    if(descriptions.length)blocks.push('أوصاف الصور: '+descriptions.join('؛ '));
+    let slideText=blocks.join('\n').trim();
+    // Speaker notes can contain explanations omitted from visible slide text.
+    const slideNum=Number((slideFiles[i].match(/slide(\d+)\.xml$/)||[])[1]||0);
+    if(slideNum){
+      const relPath=slideFiles[i].replace('slides/','slides/_rels/')+'.rels';
+      const slideRels=await readXml(relPath);let noteTarget='';
+      if(slideRels){for(const r of [...slideRels.getElementsByTagName('Relationship')])if((r.getAttribute('Type')||'').endsWith('/notesSlide'))noteTarget=r.getAttribute('Target')||'';}
+      if(noteTarget){const base=slideFiles[i].slice(0,slideFiles[i].lastIndexOf('/')+1);const notePath=(base+noteTarget).replace(/\/[^/]+\/\.\.\//g,'/');const note=await readXml(notePath);if(note){const noteParas=[...note.getElementsByTagName('a:p')].map(par=>[...par.getElementsByTagName('a:t')].map(x=>x.textContent||'').join('').trim()).filter(Boolean);const noteText=noteParas.filter(t=>!/^\d+$/.test(t)).join('\n').trim();if(noteText)slideText+='\nملاحظات المحاضر:\n'+noteText;}}
+    }
+    // OCR images linked to this slide (screenshots, scanned diagrams, image-based lecture text).
+    const relPath=slideFiles[i].replace('slides/','slides/_rels/')+'.rels';
+    const slideRelsForImages=await readXml(relPath);const imageTargets=[];
+    if(slideRelsForImages){for(const rel of [...slideRelsForImages.getElementsByTagName('Relationship')])if((rel.getAttribute('Type')||'').endsWith('/image'))imageTargets.push(rel.getAttribute('Target')||'');}
+    if(imageTargets.length&&typeof Tesseract!=='undefined'){
+      const base=slideFiles[i].slice(0,slideFiles[i].lastIndexOf('/')+1);const imageTexts=[];
+      for(const target of imageTargets.slice(0,12)){
+        const imagePath=(base+target).replace(/\/[^/]+\/\.\.\//g,'/');const imageFile=zip.file(imagePath);if(!imageFile)continue;
+        try{const blob=await imageFile.async('blob');if(blob.size>8*1024*1024)continue;const ocr=await Tesseract.recognize(blob,'ara+eng');const recognized=(ocr.data.text||'').trim();if(recognized.length>=12&&Number(ocr.data.confidence||0)>=25)imageTexts.push(recognized);}catch(_){/* Continue extracting the remaining slide content. */}
+      }
+      if(imageTexts.length)slideText+='\nنصوص مستخرجة من صور الشريحة (OCR):\n'+imageTexts.join('\n');
+    }
+    if(slideText){slides.push('الشريحة '+(i+1)+'\n'+slideText);totalChars+=slideText.length;}
+    showMessage('استخراج شرائح PowerPoint: '+(i+1)+' من '+slideFiles.length);
   }
-
+  if(totalChars<60)throw new Error('لم يتم استخراج نص كافٍ من شرائح PowerPoint. قد يكون العرض معتمداً على صور أو رسومات فقط.');
   return slides.join('\n\n━━━━━━━━━━━━━━\n\n').trim();
 }
   async function readPPT(file){
@@ -1209,11 +1199,10 @@ throw new Error('مكتبة Word لم تُحمّل. تأكد من الإنترن
 
 const arrayBuffer = await file.arrayBuffer();
 
-const result = await mammoth.extractRawText({
-arrayBuffer: arrayBuffer
-});
-
-const text = result.value.trim();
+const result = await mammoth.convertToHtml({arrayBuffer});
+const parsed = new DOMParser().parseFromString(result.value || '', 'text/html');
+parsed.querySelectorAll('tr').forEach(row=>{row.innerHTML='<p>'+[...row.querySelectorAll('th,td')].map(c=>c.textContent.trim()).join(' | ')+'</p>';});
+const text = (parsed.body.innerText || parsed.body.textContent || '').replace(/\n{3,}/g,'\n\n').trim();
 
 if(!text){
 throw new Error('لم يتم العثور على نص داخل ملف Word.');
@@ -1257,25 +1246,29 @@ if(file.size === 0){
   try {
     let text = '';
     const name = file.name.toLowerCase();
+    const ext = name.includes('.') ? name.split('.').pop() : '';
+    const mime = (file.type || '').toLowerCase();
+    showMessage('تم التعرف على الملف: '+(ext.toUpperCase()||mime||'صيغة غير معروفة')+' — جارٍ اختيار قارئ الملف المناسب...');
 
-    if (name.endsWith('.pdf')) {
+    if (ext==='pdf' || mime==='application/pdf') {
       text = await readPDF(file);
-    } else if (name.endsWith('.txt')) {
+    } else if (ext==='txt' || mime==='text/plain') {
       text = await file.text();
-    } else if (name.endsWith('.pptx')) {
+    } else if (ext==='pptx' || mime==='application/vnd.openxmlformats-officedocument.presentationml.presentation') {
   text = await readPPTX(file);
-} else if (name.endsWith('.ppt')) {
+} else if (ext==='ppt' || mime==='application/vnd.ms-powerpoint') {
   text = await readPPT(file);
-} else if (name.endsWith('.docx')) {
+} else if (ext==='docx' || mime==='application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
   text = await readDOCX(file);
 } else if (
-  name.endsWith('.jpg') ||
-  name.endsWith('.jpeg') ||
-  name.endsWith('.png')
+  ['jpg','jpeg','png','webp'].includes(ext) ||
+  ['image/jpeg','image/png','image/webp'].includes(mime)
 ) {
   text = await readImage(file);
+} else if(ext==='doc' || mime==='application/msword'){
+  throw new Error('ملفات Word القديمة DOC غير مدعومة مباشرة. افتح الملف في Word واحفظه بصيغة DOCX ثم ارفعه.');
 } else {
-  throw new Error('نوع الملف غير مدعوم.');
+  throw new Error('صيغة الملف غير مدعومة. الصيغ المدعومة: PDF وPPT وPPTX وDOCX وTXT وJPG وPNG وWEBP.');
     }
 
     if (!text.trim()) {
@@ -1297,7 +1290,7 @@ if(file.size === 0){
 
     saveData();
     renderLessons();
-    showMessage('تمت إضافة المحاضرة واستخراج النص بنجاح.');
+    showMessage('تمت إضافة المحاضرة. الصيغة: '+(ext.toUpperCase()||mime)+' — حجم النص المستخرج: '+text.length.toLocaleString()+' حرف. راجع النص المستخرج قبل طلب التلخيص أو الشرح.');
 
   } catch (err) {
     showMessage('تعذرت قراءة الملف: ' + err.message);
