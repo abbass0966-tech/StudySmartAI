@@ -1465,10 +1465,11 @@ const selected = getSelectedText();
 const hasPaid = await studyHasPaidAccess();
 let sourceText = selected.text;
 let summaryPartial = false;
-let chunks = splitTextIntoChunks(sourceText, 4000);
+const originalChunkCount = splitTextIntoChunks(sourceText, 4000).length;
+let chunks = splitTextIntoChunks(sourceText, action === 'explain' ? 1600 : action === 'summary' ? 2200 : 4000);
 // Free summaries: full access for short lessons (1–2 parts); for large lessons (3+ parts),
 // summarize only the first half and clearly explain how to unlock the full summary.
-if (!hasPaid && action === 'summary' && chunks.length >= 3) {
+if (!hasPaid && action === 'summary' && originalChunkCount >= 3) {
   summaryPartial = true;
   chunks = chunks.slice(0, Math.ceil(chunks.length / 2));
   sourceText = chunks.join('\n\n');
@@ -1617,22 +1618,51 @@ async function translateCurrentLesson(){
   if(!selectedLesson || !contents[selectedLesson]){setAIStatus('افتح محاضرة تحتوي على نص أولاً.','error');return;}
   const btn=document.getElementById('translateLessonBtn');
   if(btn)btn.disabled=true;
-  setAIStatus('جارٍ إنشاء ترجمة إنجليزية كاملة للمحاضرة...');
   try{
-    const source=contents[selectedLesson];
-    const response=await pacedWorkerFetch(WORKER_URL,{method:'POST',headers:{'Content-Type':'text/plain','Authorization':'Bearer '+studentToken},body:JSON.stringify({action:'translate_lesson',text:source,lesson_title:selectedLesson,language:'English',target_language:'English',track:selectedTrack})});
-    const data=await response.json();
-    if(!response.ok||data.success===false||!data.result)throw new Error(data.error||'تعذرت ترجمة المحاضرة.');
-    const translated=typeof data.result==='string'?extractJSON(data.result):data.result;
-    if(!translated||typeof translated.content!=='string'||!translated.content.trim())throw new Error('الترجمة المستلمة غير مكتملة؛ لم يتم حفظ أي تغيير.');
-    lessonTitlesEn[selectedLesson]=String(translated.title||'').trim();
-    lessonContentsEn[selectedLesson]=translated.content;
+    const source=String(contents[selectedLesson]||'').trim();
+    if(!source)throw new Error('لا يوجد نص محفوظ لترجمته.');
+    // Translate in small sequential pieces so long lectures do not exceed Gemini's output limit.
+    const chunks=splitTextIntoChunks(source,2200);
+    if(!chunks.length)throw new Error('لا يوجد محتوى صالح للترجمة.');
+    const translatedParts=[];
+    let translatedTitle='';
+    for(let i=0;i<chunks.length;i++){
+      setAIStatus('جارٍ ترجمة الجزء '+(i+1)+' من '+chunks.length+'؛ لن تُحفظ الترجمة إلا بعد اكتمال جميع الأجزاء...');
+      const response=await pacedWorkerFetch(WORKER_URL,{
+        method:'POST',
+        headers:{'Content-Type':'text/plain','Authorization':'Bearer '+studentToken},
+        body:JSON.stringify({
+          action:'translate_lesson',
+          text:chunks[i],
+          lesson_title:selectedLesson,
+          language:'English',
+          target_language:'English',
+          track:selectedTrack,
+          part_number:i+1,
+          total_parts:chunks.length
+        })
+      });
+      let data;
+      try{data=await response.json();}catch(e){throw new Error('رد غير مفهوم من الخادم في الجزء '+(i+1)+'.');}
+      if(!response.ok||data.success===false||!data.result){
+        throw new Error('الجزء '+(i+1)+' من '+chunks.length+': '+(data.details||data.error||'تعذرت الترجمة.'));
+      }
+      const translated=typeof data.result==='string'?extractJSON(data.result):data.result;
+      if(!translated||typeof translated.content!=='string'||!translated.content.trim()){
+        throw new Error('الترجمة في الجزء '+(i+1)+' غير مكتملة؛ لم يتم حفظ أي تغيير.');
+      }
+      if(i===0)translatedTitle=String(translated.title||'').trim();
+      translatedParts.push(translated.content.trim());
+    }
+    // Commit only after every part has been translated successfully.
+    lessonTitlesEn[selectedLesson]=translatedTitle||selectedLesson;
+    lessonContentsEn[selectedLesson]=translatedParts.join('\n\n');
     localStorage.setItem('studyLessonTitlesEn',JSON.stringify(lessonTitlesEn));
     localStorage.setItem('studyLessonContentsEn',JSON.stringify(lessonContentsEn));
     await cloudRequest('save_lesson',{id:currentStudent.id+':'+selectedLesson,title:selectedLesson,content:source,title_en:lessonTitlesEn[selectedLesson],content_en:lessonContentsEn[selectedLesson]});
     if(getStudyAppLanguage()==='en')document.getElementById('currentTitle').textContent=lessonTitlesEn[selectedLesson]||selectedLesson;
     document.getElementById('result').textContent=getStudyAppLanguage()==='en'?lessonContentsEn[selectedLesson]:source;
-    setAIStatus('اكتملت الترجمة الإنجليزية وحُفظت مع المحاضرة الأصلية. راجع المصطلحات الطبية قبل اعتمادها دراسياً.','ok');
+    setAIStatus('اكتملت ترجمة المحاضرة ('+chunks.length+' جزءاً) وحُفظت مع المحاضرة الأصلية. راجع المصطلحات قبل اعتمادها دراسياً.','ok');
   }catch(err){setAIStatus('تعذرت ترجمة المحاضرة: '+err.message,'error');}
   finally{if(btn)btn.disabled=false;}
 }
