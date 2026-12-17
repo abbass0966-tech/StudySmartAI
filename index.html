@@ -716,7 +716,7 @@ body:has(#studentAppShell:not([hidden])) > header {
 <script>
 if(window.pdfjsLib)pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 // عنوان Cloudflare Worker. مفتاح Gemini يبقى محفوظاً داخل Cloudflare ولا يوضع هنا.
-const WORKER_URL='https://studysmartai-api.abbass0966.workers.dev';
+const WORKER_URL='https://studysmartai-api-staging.abbass0966.workers.dev';
 
 // Study Smart AI release manifest. Metadata only: it never edits student records.
 const STUDY_SMART_RELEASE = Object.freeze({
@@ -1467,8 +1467,21 @@ if (!hasPaid && action === 'summary' && originalChunkCount >= 3) {
   chunks = chunks.slice(0, Math.ceil(chunks.length / 2));
   sourceText = chunks.join('\n\n');
 }
-const usageSessionId = newStudyUsageSession();
+// Validate all local input before reserving a daily free use, so empty work
+// cannot consume a quota slot. The server currently caps one logical operation
+// at 100 independently tracked parts; stop oversized free explanations here
+// rather than consuming a reservation that the Worker must reject later.
 if (!chunks.length) throw new Error('لا يوجد محتوى لتحليله.');
+if (action === 'explain' && !hasPaid && chunks.length > 100) {
+  throw new Error('المحاضرة طويلة جداً للاستخدام المجاني في عملية واحدة (أكثر من 100 جزء). قسّم المحاضرة إلى ملفات أو أقسام أصغر ثم أعد المحاولة، أو استخدم اشتراكاً لتحليل المحتوى الكامل.');
+}
+let usageTicket = '';
+const operationId = 'op_' + (globalThis.crypto?.randomUUID ? crypto.randomUUID().replace(/-/g,'') : (Date.now().toString(36)+Math.random().toString(36).slice(2)));
+if (action === 'explain' && !hasPaid) {
+  const reservation = await cloudRequest('reserve_feature_use', {feature:'explain'});
+  usageTicket = reservation.usage_ticket || '';
+  if (!reservation.paid && !usageTicket) throw new Error('لم يتم استلام رمز حجز الاستخدام المجاني.');
+}
 
 const language = getStudyAppLanguage()==='en' ? 'English' : 'Arabic';
 const languageSelect=document.getElementById('language');
@@ -1489,7 +1502,7 @@ async function sendChunk(requestAction, text, count, outputType, partInfo) {
       count,
       difficulty,
       output_type: outputType,
-      usage_session_id: usageSessionId,
+      ...(usageTicket ? {usage_ticket:usageTicket,operation_id:operationId} : {}),
       lesson_title: selectedLesson || selected.title || '',
       part_index: partInfo?.index || null,
       part_total: partInfo?.total || null
@@ -2378,7 +2391,7 @@ window.addEventListener('unhandledrejection', function(event) {
 });
 </script>
   <script>
-const API_URL = 'https://studysmartai-api.abbass0966.workers.dev';
+const API_URL = 'https://studysmartai-api-staging.abbass0966.workers.dev';
 
 let studentToken = localStorage.getItem('studyAuthToken') || '';
 let currentStudent = null;
@@ -3702,7 +3715,7 @@ studentPages.comprehensive.append(comprehensiveSettingsShortcut);
         updateButton.disabled = true;
         updateStatusNode.textContent = 'جارٍ التحقق من الإصدار المنشور…';
         try {
-          const manifestUrl = new URL('https://studysmartai.pages.dev/release.json');
+          const manifestUrl = new URL('https://43334bb4.studysmartai.pages.dev/release.json');
           manifestUrl.searchParams.set('check', String(Date.now()));
           const response = await fetch(manifestUrl.toString(), { cache: 'no-store' });
           if (!response.ok) throw new Error('release_manifest_unavailable');
@@ -4355,6 +4368,17 @@ let professionalAnswers = {};
 let professionalSavePromises = new Map();
 
 function professionalText(ar,en){return getStudyAppLanguage()==='en'?(String(en||'').trim()||'English version not available'):String(ar||'');}
+// Keep the original option count and answer indexes when English translations
+// are missing or incomplete. Never replace a 5-option question with 4 placeholders.
+function professionalOptionsForLanguage(question){
+  const original=Array.isArray(question?.options)?question.options:[];
+  if(getStudyAppLanguage()!=='en') return {options:original,usedFallback:false};
+  const translated=Array.isArray(question?.options_en)?question.options_en:[];
+  if(translated.length>0 && translated.length===original.length && translated.every(x=>String(x??'').trim())){
+    return {options:translated,usedFallback:false};
+  }
+  return {options:original,usedFallback:original.length>0};
+}
 function professionalStatusLabel(status){const en=getStudyAppLanguage()==='en';const map={draft:en?'Draft':'مسودة',published:en?'Published':'منشور',archived:en?'Archived':'مؤرشف',pending_review:en?'Pending review':'بانتظار المراجعة',approved:en?'Approved':'معتمد',rejected:en?'Rejected':'مرفوض',completed:en?'Completed':'مكتمل',in_progress:en?'In progress':'قيد التنفيذ'};return map[String(status||'')]||String(status||'');}
 function professionalEscape(value){
   return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
@@ -4468,9 +4492,9 @@ function renderProfessionalAttempt(){
   const en=getStudyAppLanguage()==='en';wrap.innerHTML='';const card=document.createElement('div');card.className='prof-card';
   card.innerHTML='<h3>'+professionalEscape(professionalText(professionalActiveAttempt.exam.title,professionalActiveAttempt.exam.title_en))+'</h3><div id="profTimer" class="prof-timer"></div><p class="small">'+(en?'Questions: ':'عدد الأسئلة: ')+professionalActiveAttempt.questions.length+(en?' — Choose one answer for each question, then submit the exam.':' — اختر إجابة واحدة لكل سؤال، ثم سلّم الامتحان.')+'</p><div id="profAttemptQuestions"></div><button type="button" class="primary" id="profSubmitAttempt">'+(en?'Submit and grade exam':'تسليم الامتحان وتصحيحه')+'</button>';
   wrap.append(card);const qbox=card.querySelector('#profAttemptQuestions');
-  professionalActiveAttempt.questions.forEach((q,i)=>{const item=document.createElement('div');item.className='prof-question';const options=en?(Array.isArray(q.options_en)?q.options_en:[]):(Array.isArray(q.options)?q.options:[]);
-    const displayOptions=en&&options.length===0?['English option not available','English option not available','English option not available','English option not available']:options;
-    item.innerHTML='<h4>'+(en?'Question ':'السؤال ')+(i+1)+(en?' of ':' من ')+professionalActiveAttempt.questions.length+'</h4><p>'+professionalEscape(professionalText(q.question_text,q.question_text_en))+'</p>'+displayOptions.map((op,j)=>'<label class="prof-option"><input type="radio" name="profq_'+professionalEscape(q.id)+'" value="'+j+'"> <span>'+professionalEscape(op??'')+'</span></label>').join('');qbox.append(item);item.querySelectorAll('input').forEach(input=>{if(professionalAnswers[q.id]===Number(input.value))input.checked=true;input.onchange=()=>{professionalAnswers[q.id]=Number(input.value);const previous=professionalSavePromises.get(q.id)||Promise.resolve();const save=previous.catch(()=>{}).then(()=>cloudRequest('student_save_exam_answer',{attempt_id:professionalActiveAttempt.id,question_id:q.id,selected_option:Number(input.value)}));professionalSavePromises.set(q.id,save);save.catch(e=>professionalMessage(e.message,'error'));};});});
+  professionalActiveAttempt.questions.forEach((q,i)=>{const item=document.createElement('div');item.className='prof-question';const optionResult=professionalOptionsForLanguage(q);const displayOptions=optionResult.options;
+    const fallbackNote=optionResult.usedFallback?'<p class="small">Original-language options are shown because a complete English translation is unavailable.</p>':'';
+    item.innerHTML='<h4>'+(en?'Question ':'السؤال ')+(i+1)+(en?' of ':' من ')+professionalActiveAttempt.questions.length+'</h4><p>'+professionalEscape(professionalText(q.question_text,q.question_text_en))+'</p>'+fallbackNote+displayOptions.map((op,j)=>'<label class="prof-option"><input type="radio" name="profq_'+professionalEscape(q.id)+'" value="'+j+'"> <span>'+professionalEscape(op??'')+'</span></label>').join('');qbox.append(item);item.querySelectorAll('input').forEach(input=>{if(professionalAnswers[q.id]===Number(input.value))input.checked=true;input.onchange=()=>{professionalAnswers[q.id]=Number(input.value);const previous=professionalSavePromises.get(q.id)||Promise.resolve();const save=previous.catch(()=>{}).then(()=>cloudRequest('student_save_exam_answer',{attempt_id:professionalActiveAttempt.id,question_id:q.id,selected_option:Number(input.value)}));professionalSavePromises.set(q.id,save);save.catch(e=>professionalMessage(e.message,'error'));};});});
   card.querySelector('#profSubmitAttempt').onclick=()=>submitProfessionalExam(false);
 }
 function startProfessionalTimer(){
@@ -4506,7 +4530,7 @@ async function loadProfessionalHistory(){
 async function reviewProfessionalAttempt(attemptId){
   const box=document.getElementById('profHistoryList');const en=getStudyAppLanguage()==='en';if(box)box.textContent=professionalText('جاري تحميل المراجعة...','Loading review...');
   try{const r=await cloudRequest('student_exam_review',{attempt_id:attemptId});if(!box)return;box.innerHTML='<h4>'+professionalEscape(professionalText(r.exam?.title||'مراجعة الامتحان',r.exam?.title_en||'Exam review'))+'</h4><p class="prof-muted">'+professionalText('النتيجة: ','Score: ')+Number(r.exam?.score||0)+' / '+Number(r.exam?.total_questions||0)+'</p>';
-    (r.review||[]).forEach((q,i)=>{const item=document.createElement('div');item.className='prof-question';const options=en?(q.options_en||[]):q.options;const selected=q.selected_option===null?(en?'Not answered':'لم تتم الإجابة'):(options?.[q.selected_option]||'');const correct=options?.[q.correct_option]||'';item.innerHTML='<h4>'+(en?'Question ':'السؤال ')+(i+1)+': '+professionalEscape(professionalText(q.question_text,q.question_text_en))+'</h4><p>'+professionalText('إجابتك: ','Your answer: ')+professionalEscape(selected)+'</p><p class="prof-success">'+professionalText('الإجابة الصحيحة: ','Correct answer: ')+professionalEscape(correct)+'</p><p class="small">'+professionalEscape(studentSafeExplanation(professionalText(q.explanation||'',q.explanation_en||'English explanation not available.')))+'</p>';box.append(item);});
+    (r.review||[]).forEach((q,i)=>{const item=document.createElement('div');item.className='prof-question';const optionResult=professionalOptionsForLanguage(q);const options=optionResult.options;const selected=q.selected_option===null?(en?'Not answered':'لم تتم الإجابة'):(options?.[q.selected_option]||'');const correct=options?.[q.correct_option]||'';const fallbackNote=optionResult.usedFallback?'<p class="small">Original-language options are shown because a complete English translation is unavailable.</p>':'';item.innerHTML='<h4>'+(en?'Question ':'السؤال ')+(i+1)+': '+professionalEscape(professionalText(q.question_text,q.question_text_en))+'</h4>'+fallbackNote+'<p>'+professionalText('إجابتك: ','Your answer: ')+professionalEscape(selected)+'</p><p class="prof-success">'+professionalText('الإجابة الصحيحة: ','Correct answer: ')+professionalEscape(correct)+'</p><p class="small">'+professionalEscape(studentSafeExplanation(professionalText(q.explanation||'',q.explanation_en||'English explanation not available.')))+'</p>';box.append(item);});
   }catch(e){if(box)box.textContent=e.message;}
 }
 async function loadProfessionalAdminData(){
@@ -5244,13 +5268,20 @@ async function sendMedicalQuestion(){
     saveMedicalHistory();
     renderMedicalHistory();
 
+    let lectureUsageTicket = '';
+    const lectureOperationId = 'op_' + (globalThis.crypto?.randomUUID ? crypto.randomUUID().replace(/-/g,'') : (Date.now().toString(36)+Math.random().toString(36).slice(2)));
+    if (lectureText && !await studyHasPaidAccess()) {
+      const reservation = await cloudRequest('reserve_feature_use', {feature:'lecture_assistant'});
+      lectureUsageTicket = reservation.usage_ticket || '';
+      if (!reservation.paid && !lectureUsageTicket) throw new Error('لم يتم استلام رمز حجز استخدام المساعد للمحاضرة.');
+    }
     const result = await cloudRequest('medical_assistant', {
       text: medicalContext || 'يرجى تحليل الصورة المرفقة وشرح ما يظهر فيها.',
       track: selectedTrack,
       language: appEnglish ? 'English' : 'Arabic',
       lecture_title: assistantLectureTitle,
       lecture_content: lectureText.slice(0,30000),
-      usage_session_id: newStudyUsageSession(),
+      ...(lectureUsageTicket ? {usage_ticket:lectureUsageTicket,operation_id:lectureOperationId,part_index:1,part_total:1} : {}),
       image: imageData,
       conversation: medicalChatHistory.slice(0,-1).slice(-12).map(item => ({role:item.role,content:item.text}))
     });
